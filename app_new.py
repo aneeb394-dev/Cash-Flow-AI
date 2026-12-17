@@ -702,12 +702,18 @@ def money(x):
 
 
 def forecast_chart(fc, threshold, title="13-week cash forecast"):
+    weeks = fc["Week"].astype(str)
+    inflows = pd.to_numeric(fc["Total inflows"], errors="coerce").fillna(0.0)
+    outflows = pd.to_numeric(fc["Total outflows"], errors="coerce").fillna(0.0)
+    closing = pd.to_numeric(fc["Closing cash"], errors="coerce").fillna(0.0)
+    thr = float(threshold) if threshold is not None else 0.0
+
     fig = go.Figure()
-    fig.add_bar(x=fc["Week"], y=fc["Total inflows"], name="Inflows", marker_color="#2e8b57")
-    fig.add_bar(x=fc["Week"], y=-fc["Total outflows"], name="Outflows", marker_color="#d9534f")
-    fig.add_trace(go.Scatter(x=fc["Week"], y=fc["Closing cash"], name="Closing cash", mode="lines+markers",
+    fig.add_bar(x=weeks, y=inflows, name="Inflows", marker_color="#2e8b57")
+    fig.add_bar(x=weeks, y=-outflows, name="Outflows", marker_color="#d9534f")
+    fig.add_trace(go.Scatter(x=weeks, y=closing, name="Closing cash", mode="lines+markers",
                              line=dict(color="#1f3b73", width=3)))
-    fig.add_hline(y=threshold, line_dash="dash", line_color="orange", annotation_text="Minimum cash threshold")
+    fig.add_hline(y=thr, line_dash="dash", line_color="orange", annotation_text="Minimum cash threshold")
     fig.update_layout(title=title, barmode="relative", height=430, legend=dict(orientation="h"))
     return fig
 

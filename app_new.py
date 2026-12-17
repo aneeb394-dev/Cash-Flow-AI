@@ -843,7 +843,7 @@ with tab_dash:
     k[2].metric("Payables outstanding", money(m["pay"]["outstanding"]), f"{money(m['pay']['overdue'])} overdue", delta_color="off")
     k[3].metric("Lowest projected cash", money(fc.loc[low_i, "Closing cash"]), fc.loc[low_i, "Week"], delta_color="off")
     k[4].metric("Weeks below threshold", n_short)
-    st.plotly_chart(forecast_chart(fc, threshold))
+    st.plotly_chart(forecast_chart(fc, threshold), key="chart_1")
     st.subheader("Retailers to follow up (largest overdue balances)")
     top = m["ret_bal"].sort_values("Overdue", ascending=False).head(5)
     show(top[["Retailer", "Outstanding", "Overdue", "Risk"]], money=["Outstanding", "Overdue"])
@@ -881,7 +881,7 @@ with tab_rec:
     with right:
         fig = go.Figure(go.Bar(x=ageing["Days overdue"], y=ageing["Outstanding"], marker_color="#1f3b73"))
         fig.update_layout(height=280, margin=dict(t=10))
-        st.plotly_chart(fig)
+        st.plotly_chart(fig, key="chart_2")
     st.markdown("**Retailer-wise balances**")
     show(m["ret_bal"], money=["Invoiced", "Paid", "Outstanding", "Overdue"])
 
@@ -922,8 +922,7 @@ with tab_pay:
     show(wk, money=["Open-bill payments", "New-purchase payments", "Total"])
     fig = go.Figure(go.Bar(x=wk["Week"], y=wk["Total"], marker_color="#d9534f"))
     fig.update_layout(height=300, margin=dict(t=10))
-    st.plotly_chart(fig)
-
+    st.plotly_chart(fig, key="chart_3")
 # ---------------------------------------------------------------- FORECAST
 with tab_fc:
     st.subheader("13-week cash-flow forecast")
@@ -932,7 +931,7 @@ with tab_fc:
     show(fc, money=money_cols)
     ok = bool(np.allclose(fc["Opening cash"] + fc["Total inflows"] - fc["Total outflows"], fc["Closing cash"]))
     st.caption("Check: opening cash + inflows - outflows = closing cash for every week: " + ("passed." if ok else "FAILED."))
-    st.plotly_chart(forecast_chart(fc, threshold))
+    st.plotly_chart(forecast_chart(fc, threshold), key="chart_4")
     beyond = m["open_inv"][m["open_inv"]["week"] >= HORIZON_WEEKS]["balance"].sum()
     if beyond > 0:
         st.caption(f"{money(beyond)} of open invoices are expected to be collected after week 13 and are not in the forecast.")
@@ -955,7 +954,7 @@ with tab_scn:
         fig.add_trace(go.Scatter(x=f["Week"], y=f["Closing cash"], mode="lines+markers", name=name))
     fig.add_hline(y=threshold, line_dash="dash", line_color="orange", annotation_text="Minimum cash threshold")
     fig.update_layout(title="Closing cash by scenario", height=460, legend=dict(orientation="h", y=-0.3))
-    st.plotly_chart(fig)
+    st.plotly_chart(fig, key="chart_5")
     if not st.session_state["include_new"]:
         st.info("'Sales collections reduced 15%' has no effect while run-rate new sales are switched off in the sidebar.")
 

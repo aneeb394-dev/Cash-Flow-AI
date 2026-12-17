@@ -159,10 +159,10 @@ def doc_status(docs, pays, asof):
     p["cum"] = p.groupby("doc_id")["amount"].cumsum()
     p = p.merge(d[["doc_id", "amount"]].rename(columns={"amount": "doc_amt"}), on="doc_id")
     done = p[p["cum"] >= p["doc_amt"] - OPEN_TOL].groupby("doc_id")["payment_date"].min()
-    d["settled_date"] = pd.to_datetime(d["doc_id"].map(done))
+    d["settled_date"] = pd.to_datetime(d["doc_id"].map(done.to_dict()), errors="coerce")
     d["is_open"] = d["balance"] > OPEN_TOL
     d["is_cash"] = d["due_date"] <= d["doc_date"]          # cash sale: due the same day
-    d["days_overdue"] = np.where(d["is_open"], (asof - d["due_date"]).dt.days.clip(lower=0), 0)
+    d["days_overdue"] = (asof - d["due_date"]).dt.days.clip(lower=0).where(d["is_open"], 0).astype(int)
     d["bucket"] = pd.cut(d["days_overdue"], bins=[-1, 0, 30, 60, 90, 100000], labels=BUCKETS)
     return d
 
@@ -218,9 +218,10 @@ def expected_receipts(inv, beh, port_delay, asof):
     bmap = beh.set_index("Retailer")
     o["risk"] = o["party"].map(bmap["Risk"]).fillna("Medium")
     o["exp_delay"] = o["party"].map(bmap["_exp_delay"]).fillna(port_delay)
-    raw = o["due_date"] + pd.to_timedelta(o["exp_delay"].round(), unit="D")
-    fallback = asof + pd.to_timedelta(o["risk"].map(OVERDUE_CATCHUP_DAYS), unit="D")
-    o["expected_date"] = pd.to_datetime(raw.where(raw > asof, fallback))   # already-passed dates -> catch-up window
+    o["exp_delay"] = pd.to_numeric(o["exp_delay"], errors="coerce").fillna(port_delay).astype(float)
+    raw = o["due_date"] + pd.to_timedelta(o["exp_delay"].round().astype(int), unit="D")
+    fallback = asof + pd.to_timedelta(o["risk"].map(OVERDUE_CATCHUP_DAYS).fillna(14).astype(int), unit="D")
+    o["expected_date"] = pd.to_datetime(raw.mask(raw <= asof, fallback))   # already-passed dates -> catch-up window
     o["week"] = ((o["expected_date"] - asof).dt.days // 7).astype(int)
     return o
 
@@ -247,8 +248,8 @@ def prepare(data, as_of, include_new):
     sup_delay = float((sdone["settled_date"] - sdone["due_date"]).dt.days.median()) if len(sdone) else 0.0
     sup_days = float((sdone["settled_date"] - sdone["doc_date"]).dt.days.median()) if len(sdone) else 30.0
     ob = bills[bills["is_open"]].copy()
-    raw = ob["due_date"] + pd.to_timedelta(round(sup_delay), unit="D")
-    ob["expected_date"] = pd.to_datetime(raw.where(raw > asof, asof + pd.Timedelta(days=SUPPLIER_CATCHUP_DAYS)))
+    raw = ob["due_date"] + pd.to_timedelta(int(round(sup_delay)), unit="D")
+    ob["expected_date"] = pd.to_datetime(raw.mask(raw <= asof, asof + pd.Timedelta(days=SUPPLIER_CATCHUP_DAYS)))
     ob["week"] = ((ob["expected_date"] - asof).dt.days // 7).astype(int)
 
     # --- run-rate of NEW sales and purchases (from the as-of date onward)
@@ -305,6 +306,8 @@ def prepare(data, as_of, include_new):
 def weekly_sum(week, amount):
     """Adds amounts into 13 weekly buckets (anything outside the horizon is left out)."""
     arr = np.zeros(HORIZON_WEEKS)
+    week = pd.to_numeric(week, errors="coerce")
+    amount = pd.to_numeric(amount, errors="coerce").fillna(0.0)
     ok = (week >= 0) & (week < HORIZON_WEEKS)
     if ok.any():
         for w, a in amount[ok].groupby(week[ok]).sum().items():

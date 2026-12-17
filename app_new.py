@@ -26,7 +26,7 @@ import streamlit as st
 # =====================================================================
 # 1. CONSTANTS & SETTINGS
 # =====================================================================
-GROQ_MODEL = "llama-3.3-70b-versatile"   # <- if Groq renames the model, change it here only
+GROQ_MODEL = "openai/gpt-oss-120b"   # <- if Groq renames the model, change it here only
 
 HORIZON_WEEKS = 13          # forecast length
 OPEN_TOL = 1.0              # balances of 1 currency unit or less count as fully paid
@@ -159,10 +159,10 @@ def doc_status(docs, pays, asof):
     p["cum"] = p.groupby("doc_id")["amount"].cumsum()
     p = p.merge(d[["doc_id", "amount"]].rename(columns={"amount": "doc_amt"}), on="doc_id")
     done = p[p["cum"] >= p["doc_amt"] - OPEN_TOL].groupby("doc_id")["payment_date"].min()
-    d["settled_date"] = pd.to_datetime(d["doc_id"].map(done.to_dict()), errors="coerce")
+    d["settled_date"] = pd.to_datetime(d["doc_id"].map(done))
     d["is_open"] = d["balance"] > OPEN_TOL
     d["is_cash"] = d["due_date"] <= d["doc_date"]          # cash sale: due the same day
-    d["days_overdue"] = (asof - d["due_date"]).dt.days.clip(lower=0).where(d["is_open"], 0).astype(int)
+    d["days_overdue"] = np.where(d["is_open"], (asof - d["due_date"]).dt.days.clip(lower=0), 0)
     d["bucket"] = pd.cut(d["days_overdue"], bins=[-1, 0, 30, 60, 90, 100000], labels=BUCKETS)
     return d
 
@@ -218,10 +218,9 @@ def expected_receipts(inv, beh, port_delay, asof):
     bmap = beh.set_index("Retailer")
     o["risk"] = o["party"].map(bmap["Risk"]).fillna("Medium")
     o["exp_delay"] = o["party"].map(bmap["_exp_delay"]).fillna(port_delay)
-    o["exp_delay"] = pd.to_numeric(o["exp_delay"], errors="coerce").fillna(port_delay).astype(float)
-    raw = o["due_date"] + pd.to_timedelta(o["exp_delay"].round().astype(int), unit="D")
-    fallback = asof + pd.to_timedelta(o["risk"].map(OVERDUE_CATCHUP_DAYS).fillna(14).astype(int), unit="D")
-    o["expected_date"] = pd.to_datetime(raw.mask(raw <= asof, fallback))   # already-passed dates -> catch-up window
+    raw = o["due_date"] + pd.to_timedelta(o["exp_delay"].round(), unit="D")
+    fallback = asof + pd.to_timedelta(o["risk"].map(OVERDUE_CATCHUP_DAYS), unit="D")
+    o["expected_date"] = pd.to_datetime(raw.where(raw > asof, fallback))   # already-passed dates -> catch-up window
     o["week"] = ((o["expected_date"] - asof).dt.days // 7).astype(int)
     return o
 
@@ -248,8 +247,8 @@ def prepare(data, as_of, include_new):
     sup_delay = float((sdone["settled_date"] - sdone["due_date"]).dt.days.median()) if len(sdone) else 0.0
     sup_days = float((sdone["settled_date"] - sdone["doc_date"]).dt.days.median()) if len(sdone) else 30.0
     ob = bills[bills["is_open"]].copy()
-    raw = ob["due_date"] + pd.to_timedelta(int(round(sup_delay)), unit="D")
-    ob["expected_date"] = pd.to_datetime(raw.mask(raw <= asof, asof + pd.Timedelta(days=SUPPLIER_CATCHUP_DAYS)))
+    raw = ob["due_date"] + pd.to_timedelta(round(sup_delay), unit="D")
+    ob["expected_date"] = pd.to_datetime(raw.where(raw > asof, asof + pd.Timedelta(days=SUPPLIER_CATCHUP_DAYS)))
     ob["week"] = ((ob["expected_date"] - asof).dt.days // 7).astype(int)
 
     # --- run-rate of NEW sales and purchases (from the as-of date onward)
@@ -306,8 +305,6 @@ def prepare(data, as_of, include_new):
 def weekly_sum(week, amount):
     """Adds amounts into 13 weekly buckets (anything outside the horizon is left out)."""
     arr = np.zeros(HORIZON_WEEKS)
-    week = pd.to_numeric(week, errors="coerce")
-    amount = pd.to_numeric(amount, errors="coerce").fillna(0.0)
     ok = (week >= 0) & (week < HORIZON_WEEKS)
     if ok.any():
         for w, a in amount[ok].groupby(week[ok]).sum().items():
@@ -691,9 +688,6 @@ def show(df, money=(), pct=(), dec1=()):
     for c in d.columns:
         if pd.api.types.is_datetime64_any_dtype(d[c]):
             d[c] = d[c].dt.strftime("%d-%b-%Y")
-    for c in list(money) + list(pct) + list(dec1):
-        if c in d.columns:
-            d[c] = pd.to_numeric(d[c], errors="coerce")
     fmt = {c: "{:,.0f}" for c in money if c in d.columns}
     fmt.update({c: "{:.0%}" for c in pct if c in d.columns})
     fmt.update({c: "{:.1f}" for c in dec1 if c in d.columns})
@@ -843,7 +837,7 @@ with tab_dash:
     k[2].metric("Payables outstanding", money(m["pay"]["outstanding"]), f"{money(m['pay']['overdue'])} overdue", delta_color="off")
     k[3].metric("Lowest projected cash", money(fc.loc[low_i, "Closing cash"]), fc.loc[low_i, "Week"], delta_color="off")
     k[4].metric("Weeks below threshold", n_short)
-    st.plotly_chart(forecast_chart(fc, threshold), key="chart_1")
+    st.plotly_chart(forecast_chart(fc, threshold))
     st.subheader("Retailers to follow up (largest overdue balances)")
     top = m["ret_bal"].sort_values("Overdue", ascending=False).head(5)
     show(top[["Retailer", "Outstanding", "Overdue", "Risk"]], money=["Outstanding", "Overdue"])
@@ -881,7 +875,7 @@ with tab_rec:
     with right:
         fig = go.Figure(go.Bar(x=ageing["Days overdue"], y=ageing["Outstanding"], marker_color="#1f3b73"))
         fig.update_layout(height=280, margin=dict(t=10))
-        st.plotly_chart(fig, key="chart_2")
+        st.plotly_chart(fig)
     st.markdown("**Retailer-wise balances**")
     show(m["ret_bal"], money=["Invoiced", "Paid", "Outstanding", "Overdue"])
 
@@ -922,7 +916,8 @@ with tab_pay:
     show(wk, money=["Open-bill payments", "New-purchase payments", "Total"])
     fig = go.Figure(go.Bar(x=wk["Week"], y=wk["Total"], marker_color="#d9534f"))
     fig.update_layout(height=300, margin=dict(t=10))
-    st.plotly_chart(fig, key="chart_3")
+    st.plotly_chart(fig)
+
 # ---------------------------------------------------------------- FORECAST
 with tab_fc:
     st.subheader("13-week cash-flow forecast")
@@ -931,7 +926,7 @@ with tab_fc:
     show(fc, money=money_cols)
     ok = bool(np.allclose(fc["Opening cash"] + fc["Total inflows"] - fc["Total outflows"], fc["Closing cash"]))
     st.caption("Check: opening cash + inflows - outflows = closing cash for every week: " + ("passed." if ok else "FAILED."))
-    st.plotly_chart(forecast_chart(fc, threshold), key="chart_4")
+    st.plotly_chart(forecast_chart(fc, threshold))
     beyond = m["open_inv"][m["open_inv"]["week"] >= HORIZON_WEEKS]["balance"].sum()
     if beyond > 0:
         st.caption(f"{money(beyond)} of open invoices are expected to be collected after week 13 and are not in the forecast.")
@@ -954,7 +949,7 @@ with tab_scn:
         fig.add_trace(go.Scatter(x=f["Week"], y=f["Closing cash"], mode="lines+markers", name=name))
     fig.add_hline(y=threshold, line_dash="dash", line_color="orange", annotation_text="Minimum cash threshold")
     fig.update_layout(title="Closing cash by scenario", height=460, legend=dict(orientation="h", y=-0.3))
-    st.plotly_chart(fig, key="chart_5")
+    st.plotly_chart(fig)
     if not st.session_state["include_new"]:
         st.info("'Sales collections reduced 15%' has no effect while run-rate new sales are switched off in the sidebar.")
 

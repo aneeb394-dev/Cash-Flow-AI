@@ -702,18 +702,21 @@ def money(x):
 
 
 def forecast_chart(fc, threshold, title="13-week cash forecast"):
-    weeks = fc["Week"].astype(str)
-    inflows = pd.to_numeric(fc["Total inflows"], errors="coerce").fillna(0.0)
-    outflows = pd.to_numeric(fc["Total outflows"], errors="coerce").fillna(0.0)
-    closing = pd.to_numeric(fc["Closing cash"], errors="coerce").fillna(0.0)
+    weeks = [str(w) for w in fc["Week"].tolist()]
+    inflows = [float(v) for v in pd.to_numeric(fc["Total inflows"], errors="coerce").fillna(0.0).tolist()]
+    outflows = [-float(v) for v in pd.to_numeric(fc["Total outflows"], errors="coerce").fillna(0.0).tolist()]
+    closing = [float(v) for v in pd.to_numeric(fc["Closing cash"], errors="coerce").fillna(0.0).tolist()]
     thr = float(threshold) if threshold is not None else 0.0
 
     fig = go.Figure()
     fig.add_bar(x=weeks, y=inflows, name="Inflows", marker_color="#2e8b57")
-    fig.add_bar(x=weeks, y=-outflows, name="Outflows", marker_color="#d9534f")
+    fig.add_bar(x=weeks, y=outflows, name="Outflows", marker_color="#d9534f")
     fig.add_trace(go.Scatter(x=weeks, y=closing, name="Closing cash", mode="lines+markers",
                              line=dict(color="#1f3b73", width=3)))
-    fig.add_hline(y=thr, line_dash="dash", line_color="orange", annotation_text="Minimum cash threshold")
+    fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=thr, y1=thr,
+                  line=dict(color="orange", dash="dash"))
+    fig.add_annotation(xref="paper", yref="y", x=1, y=thr, text="Minimum cash threshold",
+                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="orange"))
     fig.update_layout(title=title, barmode="relative", height=430, legend=dict(orientation="h"))
     return fig
 
@@ -956,7 +959,8 @@ with tab_scn:
     fig = go.Figure()
     for name, f in curves.items():
         fig.add_trace(go.Scatter(x=f["Week"], y=f["Closing cash"], mode="lines+markers", name=name))
-    fig.add_hline(y=threshold, line_dash="dash", line_color="orange", annotation_text="Minimum cash threshold")
+    fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=threshold, y1=threshold,
+                  line=dict(color="orange", dash="dash"))
     fig.update_layout(title="Closing cash by scenario", height=460, legend=dict(orientation="h", y=-0.3))
     st.plotly_chart(fig)
     if not st.session_state["include_new"]:

@@ -8,7 +8,7 @@ HOW THE FILE IS ORGANISED
   1. Constants & settings          (change the Groq model name here)
   2. Data validation               (clean_table, cross_checks)
   3. Calculation functions         (deterministic: Pandas/NumPy only, NO AI)
-  4. Forecast & scenarios          (13-week cash flow)
+  4. Forecast & scenarios          (13-week cash flow + 4-week daily view)
   5. Synthetic sample data
   6. AI helpers (Groq)             (the AI only explains numbers calculated above)
   7. Excel report
@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.io as pio
+from plotly.subplots import make_subplots
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
@@ -39,6 +40,7 @@ except Exception:
 GROQ_MODEL = "openai/gpt-oss-120b"   # <- if Groq renames the model, change it here only
 
 HORIZON_WEEKS = 13          # forecast length
+DAILY_DAYS = 28             # day-by-day view covers the first 4 weeks
 OPEN_TOL = 1.0              # balances of 1 currency unit or less count as fully paid
 MIN_HISTORY = 3             # settled credit invoices needed to trust a retailer's own history
 HIGH_DELAY, MED_DELAY = 20, 7          # average delay (days) thresholds for risk
@@ -52,6 +54,10 @@ BUCKETS = ["Not yet due", "1-30 days", "31-60 days", "61-90 days", "90+ days"]
 
 DISCLAIMER = ("Forecast accuracy has NOT been back-tested. Treat this forecast as a decision-support "
               "estimate built from your own records, not as a guarantee.")
+DAILY_NOTE = ("Day-by-day view (first 4 weeks only): each open invoice is spread evenly over the retailer's own P25-P75 payment-delay window "
+              "(new retailers use the wide portfolio window); supplier bills fall on their expected date; fixed monthly costs (salary, rent, utilities...) "
+              "fall on their usual day of the month; new sales follow the day-of-week pattern of the last 26 weeks. "
+              "Shaded band = 80% range, bars = chance cash is below the minimum. These are estimates, not exact days.")
 
 # Required columns for each of the five datasets
 SCHEMAS = {
@@ -177,12 +183,22 @@ def doc_status(docs, pays, asof):
     return d
 
 
+def port_quantiles(inv):
+    """Portfolio payment delay (days vs due date) of settled credit invoices: (P25, median, P75)."""
+    c = inv[~inv["is_cash"] & inv["settled_date"].notna()]
+    if not len(c):
+        return 0.0, 0.0, 7.0
+    d = (c["settled_date"] - c["due_date"]).dt.days
+    return float(d.quantile(.25)), float(d.median()), float(d.quantile(.75))
+
+
 def behaviour(inv, asof):
     """Retailer payment behaviour (credit invoices only). Returns (table, portfolio_median_delay, portfolio_median_days)."""
     credit = inv[~inv["is_cash"]]
     done_all = credit[credit["settled_date"].notna()]
     port_delay = float((done_all["settled_date"] - done_all["due_date"]).dt.days.median()) if len(done_all) else 0.0
     port_days = float((done_all["settled_date"] - done_all["doc_date"]).dt.days.median()) if len(done_all) else 30.0
+    pq25, _, pq75 = port_quantiles(inv)      # new retailers use the conservative (P75) portfolio delay
     rows = []
     for party, g in credit.groupby("party"):
         done = g[g["settled_date"].notna()].sort_values("settled_date")
@@ -214,11 +230,13 @@ def behaviour(inv, asof):
                      "Median days to pay": float(dtp.median()) if len(done) else np.nan,
                      "Avg delay (days)": avg_delay, "Late-payment rate": late_rate,
                      "Recent trend": trend,
-                     "History basis": "Limited - portfolio default used" if limited else "Own history",
+                     "History basis": "New - estimate only" if limited else "Own history",
                      "Risk": risk,
-                     "_exp_delay": port_delay if limited else float(dly.median())})
+                     "_exp_delay": pq75 if limited else float(dly.median()),
+                     "_p25": pq25 if limited else float(dly.quantile(.25)),
+                     "_p75": pq75 if limited else float(dly.quantile(.75))})
     cols = ["Retailer", "Settled credit invoices", "Avg days to pay", "Median days to pay", "Avg delay (days)",
-            "Late-payment rate", "Recent trend", "History basis", "Risk", "_exp_delay"]
+            "Late-payment rate", "Recent trend", "History basis", "Risk", "_exp_delay", "_p25", "_p75"]
     return pd.DataFrame(rows, columns=cols), port_delay, port_days
 
 
@@ -229,6 +247,9 @@ def expected_receipts(inv, beh, port_delay, asof):
     o["risk"] = o["party"].map(bmap["Risk"]).fillna("Medium")
     o["exp_delay"] = o["party"].map(bmap["_exp_delay"]).fillna(port_delay)
     o["exp_delay"] = pd.to_numeric(o["exp_delay"], errors="coerce").fillna(port_delay).astype(float)
+    pq25, _, pq75 = port_quantiles(inv)
+    o["p25"] = pd.to_numeric(o["party"].map(bmap["_p25"]), errors="coerce").fillna(pq25).astype(float)   # delay window (own history)
+    o["p75"] = pd.to_numeric(o["party"].map(bmap["_p75"]), errors="coerce").fillna(pq75).astype(float)
     raw = o["due_date"] + pd.to_timedelta(o["exp_delay"].round().astype(int), unit="D")
     fallback = asof + pd.to_timedelta(o["risk"].map(OVERDUE_CATCHUP_DAYS).fillna(14).astype(int), unit="D")
     o["expected_date"] = pd.to_datetime(raw.mask(raw <= asof, fallback))   # already-passed dates -> catch-up window
@@ -283,6 +304,29 @@ def prepare(data, as_of, include_new):
     else:
         n_e, opex_tbl = 1.0, pd.DataFrame(columns=["Category", "Weekly average"])
 
+    # --- fixed monthly costs (one payment per month: salary, rent, utilities...) go on their usual day of the month;
+    #     all other costs stay a weekly average spread over 7 days. opex_days[k] = cost on day asof+k (k = 0..90)
+    fixed = {}
+    for cat, g in ex.groupby("category"):
+        per_m = g.groupby(g["date"].dt.to_period("M")).size()
+        if len(per_m) >= 2 and per_m.max() == 1:
+            fixed[cat] = (int(g["date"].dt.day.median()), float(g.sort_values("date")["amount"].tail(3).mean()))
+    var_week = float(opex_tbl.loc[~opex_tbl["Category"].isin(list(fixed)), "Weekly average"].sum())
+    opex_days = np.zeros(HORIZON_WEEKS * 7)
+    for k in range(len(opex_days)):
+        d = asof + pd.Timedelta(days=k)
+        opex_days[k] = var_week / 7
+        for dom, amt in fixed.values():
+            if k > 0 and d.day == min(dom, d.days_in_month):
+                opex_days[k] += amt
+
+    # --- day-of-week pattern of sales / purchases (last 26 weeks)
+    def dow_w(df):
+        win = df[df["doc_date"] > asof - pd.Timedelta(days=182)]
+        s = win.groupby(win["doc_date"].dt.weekday)["amount"].sum().reindex(range(7), fill_value=0.0).to_numpy(float)
+        return s / s.sum() if s.sum() > 0 else np.full(7, 1 / 7)
+    dow_sales, dow_bills = dow_w(inv), dow_w(bills)
+
     # --- balances per retailer / supplier
     def balances(df, party_name, doc_name):
         t = df.groupby("party").agg(a=("amount", "sum"), b=("paid", "sum"), c=("balance", "sum"),
@@ -294,6 +338,7 @@ def prepare(data, as_of, include_new):
     ret_bal = balances(inv, "Retailer", "Invoiced").rename(columns={"Invoiced total": "Invoiced"})
     ret_bal = ret_bal.merge(beh[["Retailer", "Risk"]], on="Retailer", how="left")
     ret_bal["Risk"] = ret_bal["Risk"].fillna("n/a (cash only)")
+    ret_bal["Status"] = ret_bal["Retailer"].map(beh.set_index("Retailer")["History basis"]).fillna("Cash only")
     sup_bal = balances(bills, "Supplier", "Billed").rename(columns={"Billed total": "Billed"})
 
     def totals(df):
@@ -304,14 +349,16 @@ def prepare(data, as_of, include_new):
 
     return dict(asof=asof, inv=inv, bills=bills, beh=beh, open_inv=open_inv, open_bills=ob,
                 rec=totals(inv), pay=totals(bills), ret_bal=ret_bal, sup_bal=sup_bal,
-                port_delay=port_delay, port_days=port_days, sup_delay=sup_delay, sup_days=sup_days,
+                port_delay=port_delay, port_days=port_days, port_p75=port_quantiles(inv)[2],
+                sup_delay=sup_delay, sup_days=sup_days,
                 weekly_sales=weekly_sales, n_sales_weeks=n_s, cash_share=cash_share,
                 weekly_bills=weekly_bills, opex_tbl=opex_tbl, opex_week=float(opex_tbl["Weekly average"].sum()),
+                opex_days=opex_days, fixed_cats=list(fixed), dow_sales=dow_sales, dow_bills=dow_bills,
                 n_opex_weeks=n_e, include_new=include_new, ignored=ignored)
 
 
 # =====================================================================
-# 4. 13-WEEK FORECAST, SHORTAGES, SCENARIOS
+# 4. 13-WEEK FORECAST, DAILY VIEW, SHORTAGES, SCENARIOS
 # =====================================================================
 def weekly_sum(week, amount):
     """Adds amounts into 13 weekly buckets (anything outside the horizon is left out)."""
@@ -351,20 +398,60 @@ def run_forecast(m, opening, threshold, scn=None):
                 new_out[w + lag_out] += m["weekly_bills"]
         new_in, new_out = new_in * s["mult_new"], new_out * s["mult_supplier"]
 
-    opex = m["opex_week"] * s["mult_opex"]
+    opex_w = m["opex_days"][:W * 7].reshape(W, 7).sum(axis=1) * s["mult_opex"]   # fixed costs on their real dates
     rows, cash = [], float(opening)
     for w in range(W):
         start = asof + pd.Timedelta(days=7 * w)
         infl = ex_in[w] + new_in[w]
-        outf = ex_out[w] + new_out[w] + opex
+        outf = ex_out[w] + new_out[w] + opex_w[w]
         close = cash + infl - outf
         rows.append({"Week": f"W{w + 1} ({start:%d %b})", "Week start": start, "Week end": start + pd.Timedelta(days=6),
                      "Opening cash": cash, "Existing collections": ex_in[w], "New-sales collections": new_in[w],
                      "Total inflows": infl, "Open-bill payments": ex_out[w], "New-purchase payments": new_out[w],
-                     "Operating expenses": opex, "Total outflows": outf, "Closing cash": close,
+                     "Operating expenses": opex_w[w], "Total outflows": outf, "Closing cash": close,
                      "Shortage?": bool(close < threshold)})
         cash = close
     return pd.DataFrame(rows)
+
+
+def run_daily(m, opening, threshold, ml, days=DAILY_DAYS):
+    """Day-by-day cash for the next `days` days (estimate) with an 80% range and chance of falling below the minimum."""
+    asof = m["asof"]
+    oi, ob = m["open_inv"], m["open_bills"]
+    inn, out = np.zeros(days + 1), np.zeros(days + 1)
+    half = ((oi["p75"] - oi["p25"]).clip(lower=0) / 2).round().astype(int)
+    for exp, h, bal in zip(oi["expected_date"], half, oi["balance"]):      # spread each invoice over the P25-P75 window
+        c = (exp - asof).days
+        a, b = max(c - h, 1), max(c + h, 1)
+        if a > days:
+            continue
+        inn[a:min(b, days) + 1] += bal / (b - a + 1)
+    for exp, bal in zip(ob["expected_date"], ob["balance"]):               # supplier bills on their expected date
+        k = (exp - asof).days
+        if 1 <= k <= days:
+            out[k] += bal
+    if m["include_new"]:                                                    # new sales / purchases by day-of-week pattern
+        lag_in, lag_out, cs = int(round(m["port_days"])), int(round(m["sup_days"])), m["cash_share"]
+        for k in range(1, days + 1):
+            wd = (asof + pd.Timedelta(days=k)).weekday()
+            sales = m["weekly_sales"] * m["dow_sales"][wd]
+            inn[k] += sales * cs
+            if k + lag_in <= days:
+                inn[k + lag_in] += sales * (1 - cs)
+            if k + lag_out <= days:
+                out[k + lag_out] += m["weekly_bills"] * m["dow_bills"][wd]
+    out += m["opex_days"][:days + 1]                                        # salary / rent / utilities on real dates
+    inn[0] = out[0] = 0.0
+    net = (inn - out)[1:]
+    close = float(opening) + np.cumsum(net)
+    sdk = ml["sd"] / math.sqrt(7) * np.sqrt(np.arange(1, days + 1))
+    chance = np.array([0.5 * (1 + math.erf(((threshold - mu) / sg) / math.sqrt(2))) if sg > 0 else float(mu < threshold)
+                       for mu, sg in zip(close, sdk)]) * 100
+    dates = [asof + pd.Timedelta(days=k) for k in range(1, days + 1)]
+    return pd.DataFrame({"Date": dates, "Day": [d.strftime("%a") for d in dates], "Opening cash": close - net,
+                         "Inflows": inn[1:], "Outflows": out[1:], "Closing cash": close,
+                         "P10": close - 1.28 * sdk, "P90": close + 1.28 * sdk, "Chance %": chance,
+                         "Shortage?": close < threshold})
 
 
 def shortage_items(m, fc):
@@ -396,14 +483,15 @@ def assumptions_list(m, opening, threshold, cur):
         f"Opening cash ({cur} {opening:,.0f}) is the real cash balance on the as-of date ({m['asof']:%d %b %Y}); the forecast covers 13 weeks of 7 days from that date.",
         "Records dated after the as-of date are ignored. Only payments matched to an invoice/bill are used.",
         "Existing receivables: each open invoice's remaining balance (after partial payments) is collected on: due date + the retailer's MEDIAN historical delay. "
-        f"Retailers with fewer than {MIN_HISTORY} settled credit invoices use the portfolio median delay ({m['port_delay']:.0f} days).",
+        f"Retailers with fewer than {MIN_HISTORY} settled credit invoices use the conservative portfolio 75th-percentile delay ({m['port_p75']:.0f} days) and are flagged 'New - estimate only'.",
         "If that date has already passed, collection is assumed within "
         f"{OVERDUE_CATCHUP_DAYS['Low']}/{OVERDUE_CATCHUP_DAYS['Medium']}/{OVERDUE_CATCHUP_DAYS['High']} days of the as-of date for Low/Medium/High-risk retailers.",
         "Cash sales (due date = invoice date) are excluded from retailer behaviour statistics. Statistics use settled invoices (plus open overdue ones for the late-payment rate), "
         "so they may understate delays of slow payers.",
         f"Existing payables: each open bill balance is paid on: due date + the business's own median payment delay ({m['sup_delay']:.0f} days); "
         f"overdue bills are assumed paid {SUPPLIER_CATCHUP_DAYS} days after the as-of date. Payments are NOT automated.",
-        f"Operating expenses: average weekly amount per category over the last {m['n_opex_weeks']:.0f} weeks = {cur} {m['opex_week']:,.0f} per week, repeated every week.",
+        f"Operating expenses: average weekly amount per category over the last {m['n_opex_weeks']:.0f} weeks = {cur} {m['opex_week']:,.0f} per week for variable costs; "
+        f"monthly fixed costs ({', '.join(m['fixed_cats']) or 'none found'}) are placed on their usual day of the month.",
     ]
     if m["include_new"]:
         a.append(f"Projected NEW sales (run-rate ON): {cur} {m['weekly_sales']:,.0f} per week (average of the last {m['n_sales_weeks']:.0f} weeks); "
@@ -416,7 +504,7 @@ def assumptions_list(m, opening, threshold, cur):
           f"Minimum cash threshold: {cur} {threshold:,.0f}. Weeks whose closing cash is below it are flagged.",
           "Scenarios: 'Collections reduced 20%' applies to existing receivables; 'Sales collections reduced 15%' applies to collections of projected new sales (needs run-rate ON); "
           "'Retailer payments delayed 7 days' shifts both by one week.",
-          DISCLAIMER]
+          DAILY_NOTE, DISCLAIMER]
     return a
 
 
@@ -602,7 +690,7 @@ def build_context(c):
          f"[Receivables] Invoiced {r['total']:,.0f}; received {r['paid']:,.0f}; outstanding {r['outstanding']:,.0f} "
          f"(current {r['current']:,.0f}, overdue {r['overdue']:,.0f}).",
          "[Ageing of open invoices by days overdue]\n" + csv_text(c["ageing"]),
-         "[Retailer balances and risk]\n" + csv_text(m["ret_bal"][["Retailer", "Outstanding", "Overdue", "Risk"]], 25),
+         "[Retailer balances and risk]\n" + csv_text(m["ret_bal"][["Retailer", "Outstanding", "Overdue", "Risk", "Status"]], 25),
          "[Retailer payment behaviour]\n" + csv_text(m["beh"].assign(**{"Late-payment %": (m["beh"]["Late-payment rate"] * 100).round(0)})
                                                       [["Retailer", "Avg delay (days)", "Late-payment %", "Recent trend", "Risk"]], 25),
          f"[Payables] Billed {p['total']:,.0f}; paid {p['paid']:,.0f}; outstanding {p['outstanding']:,.0f} (overdue {p['overdue']:,.0f}).",
@@ -657,9 +745,9 @@ def build_report(c):
     alerts = pd.DataFrame(rows, columns=["Week", "Projected closing cash", "Item type", "Reference", "Party", "Amount", "Expected date"])
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        sheets = {"Summary": summary, "Forecast": tidy(fc), "Shortage Alerts": alerts,
+        sheets = {"Summary": summary, "Forecast": tidy(fc), "Daily 4 weeks": tidy(c["dd"]), "Shortage Alerts": alerts,
                   "Receivables": tidy(inv_view(m["open_inv"])), "Retailer Balances": m["ret_bal"],
-                  "Payment Behaviour": m["beh"].drop(columns=["_exp_delay"]), "Payables": tidy(bill_view(m["open_bills"])),
+                  "Payment Behaviour": m["beh"].drop(columns=["_exp_delay", "_p25", "_p75"]), "Payables": tidy(bill_view(m["open_bills"])),
                   "Supplier Balances": m["sup_bal"], "Scenarios": c["scn"],
                   "Assumptions": pd.DataFrame({"Assumption": c["assumptions"]}), "Backtest": c["ml"]["tbl"],
                   "Cash chance by week": c["ml"]["path"], "Macro news": pd.DataFrame(c["mc"]["news"], columns=["Source", "Headline", "Signal", "Link"])}
@@ -698,7 +786,7 @@ def bill_view(o):
 
 
 def show(df, money=(), pct=(), dec1=()):
-    """Shows a table with readable number and date formats (large Arial HTML table)."""
+    """Shows a table with readable number and date formats (large HTML table)."""
     d = df.copy()
     for c in d.columns:
         if pd.api.types.is_datetime64_any_dtype(d[c]):
@@ -729,7 +817,7 @@ def callout(kind, title, body):
                 f'<div class="c-body">{body}</div></div></div>', unsafe_allow_html=True)
 
 
-def forecast_chart(fc, threshold, title="13-week cash forecast"):
+def forecast_chart(fc, threshold, title="13-week cash forecast", path=None):
     weeks = [str(w) for w in fc["Week"].tolist()]
     inflows = [float(v) for v in pd.to_numeric(fc["Total inflows"], errors="coerce").fillna(0.0).tolist()]
     outflows = [-float(v) for v in pd.to_numeric(fc["Total outflows"], errors="coerce").fillna(0.0).tolist()]
@@ -741,11 +829,32 @@ def forecast_chart(fc, threshold, title="13-week cash forecast"):
     fig.add_bar(x=weeks, y=outflows, name="Outflows", marker_color="#d9534f")
     fig.add_trace(go.Scatter(x=weeks, y=closing, name="Closing cash", mode="lines+markers",
                              line=dict(color="#1f3b73", width=3)))
+    if path is not None:                                                       # 80% risk band from the ML engine
+        fig.add_trace(go.Scatter(x=weeks, y=path["P90"], line=dict(width=0), showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=weeks, y=path["P10"], line=dict(width=0), fill="tonexty",
+                                 fillcolor="rgba(31,59,115,.14)", name="80% range",
+                                 customdata=path["Chance"], hovertemplate="Low case %{y:,.0f}<br>Chance below minimum %{customdata:.0f}%<extra></extra>"))
     fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=thr, y1=thr,
                   line=dict(color="#b45309", dash="dash"))
     fig.add_annotation(xref="paper", yref="y", x=1, y=thr, text="Minimum cash threshold",
                        showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="#b45309", size=12))
     fig.update_layout(title=title, barmode="relative", height=380, legend=dict(orientation="h", y=-0.2))
+    return fig
+
+
+def daily_chart(dd, thr):
+    """Top: expected daily cash with 80% band and minimum line. Bottom: chance of being below the minimum."""
+    x = dd["Date"]
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.68, 0.32], vertical_spacing=0.07)
+    fig.add_scatter(x=x, y=dd["P90"], line=dict(width=0), showlegend=False, hoverinfo="skip", row=1, col=1)
+    fig.add_scatter(x=x, y=dd["P10"], line=dict(width=0), fill="tonexty", fillcolor="rgba(11,107,79,.16)", name="80% range", row=1, col=1)
+    fig.add_scatter(x=x, y=dd["Closing cash"], mode="lines+markers", name="Expected cash", line=dict(color="#0b3d2e", width=3), row=1, col=1)
+    fig.add_hline(y=thr, line_dash="dash", line_color="#b3261e", annotation_text="Minimum cash", row=1, col=1)
+    ch = dd["Chance %"].round(0)
+    fig.add_bar(x=x, y=ch, name="Chance below minimum", row=2, col=1,
+                marker_color=["#b3261e" if v >= 50 else "#d9a400" if v >= 20 else "#2e7d6b" for v in ch])
+    fig.update_yaxes(range=[0, 105], ticksuffix="%", row=2, col=1)
+    fig.update_layout(height=520, legend=dict(orientation="h", y=-0.1), margin=dict(t=20, l=12, r=12, b=10))
     return fig
 
 
@@ -943,15 +1052,16 @@ except Exception:
     PLOTLY_VER = "2.35.2"
 
 DASH_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:Arial,Helvetica,sans-serif;background:#f5f3ee;color:#14231c;font-size:12.5px;padding:2px}
+body{font-family:Inter,Segoe UI,system-ui,sans-serif;background:#f5f3ee;color:#14231c;font-size:13px;padding:2px}
 .top{display:flex;justify-content:space-between;align-items:center;background:#0b3d2e;color:#f5f3ee;padding:12px 18px;border-bottom:4px solid #b8912f}
-.top h1{font-size:18px;letter-spacing:.3px}.top small{color:#d7cfae;font-size:11.5px}
+.top h1{font-size:18px;letter-spacing:-.2px}.top small{color:#d7cfae;font-size:11.5px}
 .pill{display:inline-block;background:#b8912f;color:#14231c;padding:3px 10px;border-radius:12px;font-weight:700;font-size:11px;margin-left:8px}
 .kpis{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin:12px 0}
 .kpi{background:#fff;border:1px solid #d9d5c9;border-top:3px solid #0b3d2e;padding:10px 12px}
 .kpi .l{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:#4b5a52;font-weight:700}
-.kpi .v{font-size:19px;font-weight:700;margin:4px 0 2px;color:#0b3d2e}.kpi .s{font-size:11px;color:#4b5a52}
+.kpi .v{font-size:19px;font-weight:700;margin:4px 0 2px;color:#0b3d2e;letter-spacing:-.02em}.kpi .s{font-size:11px;color:#4b5a52}
 .kpi.bad{border-top-color:#b3261e}.kpi.bad .v{color:#b3261e}.kpi.warn{border-top-color:#b8912f}.kpi.warn .v{color:#8a6a12}
 .ins{background:#fff;border:1px solid #d9d5c9;border-left:5px solid #b8912f;padding:9px 14px;margin-bottom:12px;display:flex;gap:22px;flex-wrap:wrap}
 .ins b{color:#0b3d2e}
@@ -962,6 +1072,7 @@ body{font-family:Arial,Helvetica,sans-serif;background:#f5f3ee;color:#14231c;fon
 .s3{grid-column:span 3}.s4{grid-column:span 4}.s8{grid-column:span 8}
 .news li{list-style:none;padding:5px 0;border-bottom:1px solid #eee;line-height:1.35}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.kpi,.card,.ins,.top{border-radius:12px;box-shadow:0 1px 2px rgba(11,61,46,.05),0 6px 18px rgba(11,61,46,.06)}
 @media(max-width:1000px){.card{grid-column:span 12!important}.kpis{grid-template-columns:repeat(2,1fr)}}
 """
 
@@ -1085,9 +1196,9 @@ def dash_html(c):
 st.set_page_config(page_title="CashFlow AI - FMCG Distributor Edition", layout="wide")
 
 pio.templates["cf"] = go.layout.Template(layout=go.Layout(
-    font=dict(family="Arial, Helvetica, sans-serif", color="#0b1220", size=12),
+    font=dict(family="Inter, Segoe UI, system-ui, sans-serif", color="#0b1220", size=12),
     title=dict(font=dict(size=15, color="#0b1220")), legend=dict(font=dict(size=12)),
-    hoverlabel=dict(font=dict(family="Arial, Helvetica, sans-serif", size=12)),
+    hoverlabel=dict(font=dict(family="Inter, Segoe UI, system-ui, sans-serif", size=12)),
     paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
     xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
     yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
@@ -1102,10 +1213,11 @@ st.plotly_chart = _pc
 # ---- UI DESIGN (styling only; no logic changes)
 st.markdown("""
 <style>
-html { font-size: 13px !important; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+html { font-size: 14px !important; }
 .stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp button, .stApp input,
 .stApp textarea, .stApp summary, .stApp a, .stApp th, .stApp td, [data-testid="stMarkdownContainer"],
-[data-testid="stMetricValue"], [data-testid="stCaptionContainer"], button[data-baseweb="tab"] p { font-family: Arial, Helvetica, sans-serif !important; }
+[data-testid="stMetricValue"], [data-testid="stCaptionContainer"], button[data-baseweb="tab"] p { font-family: Inter, Segoe UI, system-ui, sans-serif !important; }
 .stApp { background: #f5f3ee; }
 .block-container { padding: 1.4rem 2rem 2.5rem 2rem !important; max-width: 1500px; }
 header[data-testid="stHeader"] { background: transparent; height: 2.4rem; }
@@ -1161,7 +1273,7 @@ div[data-testid="stChatMessage"] { background: #fff; border: 1px solid #d9d5c9; 
 .callout.warn { background: #fbf3d9; border-left-color: #b8912f; } .callout.info { background: #e6f2ee; border-left-color: #2e7d6b; }
 .callout.danger { background: #fbe5e3; border-left-color: #b3261e; } .callout.ok { background: #e3f3e6; border-left-color: #2e7d32; }
 .tbl-wrap { max-height: 380px; overflow: auto; background: #fff; border: 1px solid #d9d5c9; margin: 6px 0 16px 0; }
-.tbl-wrap table { border-collapse: collapse; width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 1rem; color: #14231c; }
+.tbl-wrap table { border-collapse: collapse; width: 100%; font-family: Inter, Segoe UI, system-ui, sans-serif; font-size: 1rem; color: #14231c; }
 .tbl-wrap th { position: sticky; top: 0; background: #0b3d2e; color: #fff; text-align: left; padding: 10px 16px; font-weight: 700; white-space: nowrap; z-index: 1; }
 .tbl-wrap td { padding: 8px 16px; border-bottom: 1px solid #e8e4d8; font-variant-numeric: tabular-nums; }
 .tbl-wrap tbody tr:nth-child(even) td { background: #f8f6f0; }
@@ -1169,13 +1281,32 @@ div[data-testid="stChatMessage"] { background: #fff; border: 1px solid #d9d5c9; 
 .bdg { display: inline-block; padding: 1px 10px; border-radius: 10px; font-weight: 700; border: 1px solid #14231c; white-space: nowrap; }
 .b-High, .b-Pressure { background: #f6c9c5; } .b-Medium { background: #f3e1a0; } .b-Low, .b-Relief { background: #c9e8cf; } .b-n, .b-Neutral { background: #e4e7e4; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #9fb3aa; }
+
+/* ---- modern look: rounded cards, soft shadows, pill tabs, tighter headings ---- */
+.stApp { background: linear-gradient(180deg, #f7f6f1 0%, #eef2ee 100%); }
+.stApp h1 { letter-spacing: -.02em; }
+.stApp h2, .stApp h3 { letter-spacing: -.01em; }
+div[data-testid="stMetric"], div[data-testid="stPlotlyChart"], div[data-testid="stExpander"], div[data-testid="stChatMessage"],
+div[data-testid="stAlert"], .callout, .hero, .tbl-wrap, div[data-testid="stFileUploaderDropzone"] {
+    border-radius: 14px !important; box-shadow: 0 1px 2px rgba(11,61,46,.05), 0 8px 24px rgba(11,61,46,.06); }
+div[data-testid="stMetric"] { border-left-width: 1px !important; border-top: 3px solid #0b3d2e; }
+.stButton > button, .stDownloadButton > button { border-radius: 10px; box-shadow: 0 2px 6px rgba(11,61,46,.2); transition: all .15s ease; }
+div[data-baseweb="tab-list"] { gap: 6px; border-bottom: none; background: #e9ece6; padding: 5px; border-radius: 999px; width: fit-content; max-width: 100%; }
+button[data-baseweb="tab"] { border-radius: 999px !important; padding: 7px 16px !important; }
+button[data-baseweb="tab"][aria-selected="true"] { background: #0b3d2e; border-bottom: none; }
+.stApp button[data-baseweb="tab"][aria-selected="true"] p { color: #ffffff !important; }
+.tbl-wrap th { font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; }
+.tbl-wrap td { font-size: .95rem; }
+.bdg { border-width: 0; padding: 2px 12px; }
+.callout .c-ico { border-radius: 10px; }
+section[data-testid="stSidebar"] input { border-radius: 8px; }
 </style>
 """, unsafe_allow_html=True)
 
 # ---- default values for the sidebar widgets
 for k, v in {"biz_name": "My Distributor", "currency": "PKR", "opening_cash": 0.0, "min_cash": 0.0,
              "asof": date.today(), "include_new": True, "synthetic": False, "sample": None,
-             "chat": [], "insights": "", "confirmed": False}.items():
+             "chat": [], "insights": "", "confirmed": False, "new_limit": 0.0}.items():
     st.session_state.setdefault(k, v)
 
 # ---- sidebar: workspace
@@ -1185,6 +1316,9 @@ with st.sidebar:
     st.text_input("Currency", key="currency")
     st.number_input("Opening cash balance", key="opening_cash", step=100000.0, format="%.0f")
     st.number_input("Minimum cash threshold", key="min_cash", min_value=0.0, step=100000.0, format="%.0f")
+    st.number_input("Credit exposure limit per NEW retailer (0 = auto)", key="new_limit", min_value=0.0, step=100000.0, format="%.0f",
+                    help="Retailers with fewer than 3 settled invoices are 'New - estimate only'. An alert is shown when one owes more than this limit. "
+                         "0 = use the median outstanding of established retailers.")
     st.date_input("As-of date (opening cash is the balance on this date)", key="asof")
     st.checkbox("Include projected new sales & purchases (run-rate)", key="include_new",
                 help="ON: assumes the recent weekly sales and purchases continue. OFF: only existing invoices and bills.")
@@ -1266,19 +1400,21 @@ try:
                                                          mult_supplier=round(1 + infl, 4), mult_opex=round(1 + infl, 4))
     scn, curves = scenario_table(m, opening, threshold)
     ml = ml_engine(data, m, fc, opening, threshold)
+    dd = run_daily(m, opening, threshold, ml)
     extra = (f"[Back-test and ML] Best model: {ml['best']}; back-tested accuracy: {'n/a' if ml['acc'] is None else format(ml['acc'], '.0f') + '%'}. Candidate models:\n"
              + csv_text(ml["tbl"]) + "[Chance cash closes below minimum threshold, by week]\n"
              + csv_text(ml["path"][["Week", "Closing", "P10", "P90", "Chance"]])
              + f"[Macro Pakistan] CPI inflation {cpi_u if cpi_u is not None else 'n/a'}% (World Bank or user override); GDP growth {mc['gdp']}%; "
                f"PKR change vs prior year {mc['dep']}%; USD/PKR {mc['usd']}; news pressure share {mc['neg_share']:.0f}%; macro stress score {stress * 100:.0f}%.\n"
              + "[Recent Pakistan headlines]\n" + "\n".join(f"{x['Source']}: {x['Headline']} ({x['Signal']})" for x in mc["news"][:12]))
+    extra += "\n[Daily forecast, next 4 weeks (estimate)]\n" + csv_text(dd[["Date", "Closing cash", "Chance %"]])
     items = shortage_items(m, fc)
     assumptions = assumptions_list(m, opening, threshold, cur)
     ageing = (m["inv"][m["inv"]["is_open"]].groupby("bucket", observed=False)["balance"].agg(["sum", "count"])
               .reset_index().rename(columns={"bucket": "Days overdue", "sum": "Outstanding", "count": "Invoices"}))
     ctx = dict(m=m, fc=fc, scn=scn, items=items, assumptions=assumptions, ageing=ageing, opening=opening,
                threshold=threshold, cur=cur, biz=biz, synthetic=st.session_state["synthetic"],
-               ml=ml, mc=mc, stress=stress, cpi_u=cpi_u, extra=extra)
+               ml=ml, mc=mc, stress=stress, cpi_u=cpi_u, extra=extra, dd=dd)
 except Exception as e:
     st.error(f"The data could not be processed: {e}")
     st.stop()
@@ -1361,6 +1497,23 @@ with tab_rec:
     st.markdown("**Retailer-wise balances**")
     show(m["ret_bal"], money=["Invoiced", "Paid", "Outstanding", "Overdue"])
 
+    # new retailers (no history): flag + exposure alert
+    new_r = m["beh"].loc[m["beh"]["History basis"].str.startswith("New"), "Retailer"].tolist()
+    if new_r:
+        rb = m["ret_bal"]
+        est = rb.loc[~rb["Retailer"].isin(new_r), "Outstanding"]
+        lim = float(st.session_state["new_limit"]) or (float(est.median()) if len(est) else 0.0)
+        hot = rb[rb["Retailer"].isin(new_r) & (rb["Outstanding"] > lim)]
+        if len(hot):
+            names = "; ".join(f"{htmllib.escape(x.Retailer)} ({money(x.Outstanding)})" for x in hot.itertuples())
+            callout("danger", "New retailer exposure alert",
+                    f"{len(hot)} new retailer(s) without payment history owe more than the limit of <b>{money(lim)}</b>: {names}. "
+                    f"Their collection date is only an estimate (portfolio 75th-percentile delay). Consider limiting further credit until they have paid {MIN_HISTORY} invoices.")
+        else:
+            callout("info", "New retailers - estimate only",
+                    f"{len(new_r)} retailer(s) have fewer than {MIN_HISTORY} settled invoices and use the conservative portfolio delay: "
+                    f"{', '.join(htmllib.escape(x) for x in new_r)}. None is above the exposure limit of <b>{money(lim)}</b>.")
+
     st.subheader("Retailer payment behaviour")
     with st.expander("How collection risk is decided (rules)", expanded=True):
         st.markdown(
@@ -1368,10 +1521,11 @@ with tab_rec:
             f"- **Medium**: average delay >= {MED_DELAY} days, OR late-payment rate >= {MED_LATE:.0%}, OR the recent trend is *Worsening*.\n"
             f"- **Low**: everything else.\n"
             f"- **Limited history** (fewer than {MIN_HISTORY} settled credit invoices): *Medium* by default, *High* if an invoice is more than 30 days overdue. "
-            f"The portfolio median delay ({m['port_delay']:.0f} days) is used instead of the retailer's own.\n"
+            f"The conservative portfolio 75th-percentile delay ({m['port_p75']:.0f} days) is used instead and the retailer is flagged 'New - estimate only'. "
+            f"After {MIN_HISTORY} settled invoices the retailer switches to its own history automatically.\n"
             f"- Delay = payment date - due date. Late-payment rate counts settled late invoices plus open overdue invoices. "
             f"Trend compares the last 3 settled invoices with earlier ones (change of {TREND_DAYS}+ days). Cash sales are excluded.")
-    show(m["beh"].drop(columns=["_exp_delay"]), pct=["Late-payment rate"], dec1=["Avg days to pay", "Median days to pay", "Avg delay (days)"])
+    show(m["beh"].drop(columns=["_exp_delay", "_p25", "_p75"]), pct=["Late-payment rate"], dec1=["Avg days to pay", "Median days to pay", "Avg delay (days)"])
     st.markdown("**Open invoices with expected collection date**")
     show(inv_view(m["open_inv"].sort_values("expected_date")), money=["Invoice amount", "Paid so far", "Balance"])
 
@@ -1408,10 +1562,26 @@ with tab_fc:
     show(fc, money=money_cols)
     ok = bool(np.allclose(fc["Opening cash"] + fc["Total inflows"] - fc["Total outflows"], fc["Closing cash"]))
     st.caption("Check: opening cash + inflows - outflows = closing cash for every week: " + ("passed." if ok else "FAILED."))
-    st.plotly_chart(forecast_chart(fc, threshold), key="fc_forecast_chart")
+    st.plotly_chart(forecast_chart(fc, threshold, path=ml["path"]), key="fc_forecast_chart")
     beyond = m["open_inv"][m["open_inv"]["week"] >= HORIZON_WEEKS]["balance"].sum()
     if beyond > 0:
         st.caption(f"{money(beyond)} of open invoices are expected to be collected after week 13 and are not in the forecast.")
+
+    st.subheader(f"Next {DAILY_DAYS // 7} weeks: day by day (estimate)")
+    hit = dd[dd["Shortage?"]]
+    if len(hit):
+        h0 = hit.iloc[0]
+        callout("danger", "First projected shortage day",
+                f"Cash is expected to fall below the minimum on <b>{h0['Date']:%a %d %b %Y}</b>: projected <b>{money(h0['Closing cash'])}</b> "
+                f"({money(threshold - h0['Closing cash'])} below the threshold). Chance of a shortage that day: <b>{h0['Chance %']:.0f}%</b>.")
+    else:
+        pk = dd.loc[dd["Chance %"].idxmax()]
+        callout("ok", "No shortage day expected in the next 4 weeks",
+                f"Highest chance of falling below the minimum: <b>{pk['Chance %']:.0f}%</b> on {pk['Date']:%a %d %b %Y}.")
+    st.plotly_chart(daily_chart(dd, threshold), key="fc_daily_chart")
+    st.caption(DAILY_NOTE)
+    show(dd.drop(columns=["Shortage?"]), money=["Opening cash", "Inflows", "Outflows", "Closing cash", "P10", "P90"], dec1=["Chance %"])
+
     st.subheader("Shortage early warning")
     if items:
         shortage_panel()
@@ -1499,8 +1669,8 @@ with tab_ai:
 # ---------------------------------------------------------------- REPORT
 with tab_rep:
     st.subheader("Excel report")
-    st.write("Sheets: Summary, Forecast, Shortage Alerts, Receivables, Retailer Balances, Payment Behaviour, "
-             "Payables, Supplier Balances, Scenarios, Assumptions.")
+    st.write("Sheets: Summary, Forecast, Daily 4 weeks, Shortage Alerts, Receivables, Retailer Balances, Payment Behaviour, "
+             "Payables, Supplier Balances, Scenarios, Assumptions, Backtest, Cash chance by week, Macro news.")
     if st.session_state["synthetic"]:
         st.warning("The report will be based on SYNTHETIC data. Do not present it as real performance.")
     st.download_button("Download Excel report", data=report_bytes,

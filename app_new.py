@@ -20,6 +20,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+import plotly.io as pio
 import requests
 import streamlit as st
 
@@ -714,111 +715,107 @@ def forecast_chart(fc, threshold, title="13-week cash forecast"):
     fig.add_trace(go.Scatter(x=weeks, y=closing, name="Closing cash", mode="lines+markers",
                              line=dict(color="#1f3b73", width=3)))
     fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=thr, y1=thr,
-                  line=dict(color="orange", dash="dash"))
+                  line=dict(color="#b45309", dash="dash"))
     fig.add_annotation(xref="paper", yref="y", x=1, y=thr, text="Minimum cash threshold",
-                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="orange"))
+                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="#b45309"))
     fig.update_layout(title=title, barmode="relative", height=430, legend=dict(orientation="h"))
     return fig
 
 
 st.set_page_config(page_title="CashFlow AI - FMCG Distributor Edition", layout="wide")
 
+pio.templates["cf"] = go.layout.Template(layout=go.Layout(
+    font=dict(family="Arial, Helvetica, sans-serif", color="#0b1220", size=13),
+    paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
+    xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", tickfont=dict(color="#0b1220")),
+    yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", tickfont=dict(color="#0b1220")),
+    colorway=["#0b1220", "#f59e0b", "#0f766e", "#dc2626", "#6366f1", "#16a34a"]))
+pio.templates.default = "cf"
+_plotly_chart = st.plotly_chart
+def _pc(fig, *a, **k):
+    k.setdefault("theme", None)          # keep our own chart styling
+    return _plotly_chart(fig, *a, **k)
+st.plotly_chart = _pc
+
 # ---- UI DESIGN (styling only; no logic changes)
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-html, body, [class*="css"], .stApp { font-family: 'Inter', sans-serif; }
-.stApp { background: linear-gradient(160deg, #f4f7fe 0%, #eef2fb 45%, #f8f5ff 100%); }
-.block-container { padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1400px; }
+.stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp button,
+.stApp input, .stApp textarea, .stApp summary, .stApp a, .stApp table, .stApp th, .stApp td,
+[data-testid="stMarkdownContainer"], [data-testid="stMetricValue"], [data-testid="stCaptionContainer"],
+button[data-baseweb="tab"] p { font-family: Arial, Helvetica, sans-serif !important; }
+.stApp { background: #e9edf3; }
+.block-container { padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1450px; }
 header[data-testid="stHeader"] { background: transparent; }
+.stApp p, .stApp li, .stApp label, [data-testid="stMarkdownContainer"] { color: #0b1220; }
+.stApp [data-testid="stCaptionContainer"] * { color: #1e293b !important; }
 
-/* ---- Title banner */
-h1 {
-    background: linear-gradient(120deg, #1f3b73 0%, #4f46e5 55%, #06b6d4 100%);
-    color: #ffffff !important; -webkit-text-fill-color: #ffffff;
-    padding: 1.1rem 1.6rem !important; border-radius: 18px; margin-bottom: .35rem !important;
-    font-weight: 800 !important; letter-spacing: -0.5px; font-size: 2rem !important;
-    box-shadow: 0 12px 30px rgba(79, 70, 229, .28);
-}
-[data-testid="stCaptionContainer"] { color: #5b6784; }
-h2, h3 { color: #1f3b73; font-weight: 700 !important; letter-spacing: -0.3px; }
+/* title bar */
+.stApp h1 { background: #0b1220; border-left: 12px solid #f59e0b; padding: 1rem 1.4rem !important; margin-bottom: .4rem !important;
+            font-size: 2rem !important; font-weight: 800 !important; box-shadow: 6px 6px 0 rgba(11,18,32,.2); }
+.stApp h1, .stApp h1 * { color: #ffffff !important; }
+.stApp h2, .stApp h3 { color: #0b1220 !important; font-weight: 800 !important; border-left: 7px solid #f59e0b; padding-left: 12px; }
+.hero { background: #ffffff; border: 2px solid #0b1220; border-left: 12px solid #f59e0b; padding: 14px 18px; margin: 8px 0 14px 0;
+        font-size: 1.05rem; color: #0b1220; box-shadow: 6px 6px 0 rgba(11,18,32,.2); }
 
-/* ---- Sidebar */
-section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #14224a 0%, #1f2f6b 55%, #2b2a7a 100%);
-    border-right: none; box-shadow: 4px 0 24px rgba(20, 34, 74, .25);
-}
+/* sidebar */
+section[data-testid="stSidebar"] { background: #0b1220; border-right: 4px solid #f59e0b; }
 section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3,
-section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] p,
-section[data-testid="stSidebar"] span, section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-    color: #e8ecfb !important; -webkit-text-fill-color: #e8ecfb;
-}
-section[data-testid="stSidebar"] h2 { border-bottom: 2px solid rgba(255,255,255,.18); padding-bottom: .5rem; }
-section[data-testid="stSidebar"] input { color: #14224a !important; -webkit-text-fill-color: #14224a; border-radius: 10px; }
-section[data-testid="stSidebar"] hr { border-color: rgba(255,255,255,.18); }
+section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] p, section[data-testid="stSidebar"] li,
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] *, section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] * {
+    color: #f8fafc !important; }
+section[data-testid="stSidebar"] h2 { border-left: 7px solid #f59e0b; padding-left: 10px; }
+section[data-testid="stSidebar"] input { color: #0b1220 !important; background: #ffffff !important; font-weight: 600; }
+section[data-testid="stSidebar"] hr { border-color: #334155; }
 
-/* ---- Tabs as pills */
-div[data-baseweb="tab-list"] {
-    gap: 8px; background: #ffffff; padding: 8px; border-radius: 16px;
-    box-shadow: 0 6px 22px rgba(31, 59, 115, .08); flex-wrap: wrap;
-}
-button[data-baseweb="tab"] {
-    border-radius: 12px; padding: 10px 18px; font-weight: 600; color: #5b6784;
-    background: transparent; transition: all .2s ease; height: auto;
-}
-button[data-baseweb="tab"]:hover { background: #eef1ff; color: #4f46e5; }
-button[data-baseweb="tab"][aria-selected="true"] {
-    background: linear-gradient(120deg, #1f3b73, #4f46e5); color: #ffffff !important;
-    box-shadow: 0 6px 16px rgba(79, 70, 229, .35);
-}
+/* tabs */
+div[data-baseweb="tab-list"] { gap: 6px; background: #0b1220; padding: 8px; flex-wrap: wrap; box-shadow: 6px 6px 0 rgba(11,18,32,.2); }
+button[data-baseweb="tab"] { background: transparent; padding: 10px 20px; height: auto; border-radius: 0; }
+.stApp button[data-baseweb="tab"] p { color: #e2e8f0 !important; font-weight: 700; font-size: .95rem; }
+button[data-baseweb="tab"]:hover { background: #1e293b; }
+button[data-baseweb="tab"][aria-selected="true"] { background: #f59e0b; }
+.stApp button[data-baseweb="tab"][aria-selected="true"] p { color: #0b1220 !important; }
 div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] { display: none; }
 
-/* ---- Metric cards */
-div[data-testid="stMetric"] {
-    background: #ffffff; border-radius: 18px; padding: 18px 20px;
-    border: 1px solid #e6eaf7; border-left: 6px solid #4f46e5;
-    box-shadow: 0 8px 24px rgba(31, 59, 115, .08); transition: transform .2s ease, box-shadow .2s ease;
-}
-div[data-testid="stMetric"]:hover { transform: translateY(-4px); box-shadow: 0 14px 32px rgba(79, 70, 229, .18); }
-div[data-testid="stMetricLabel"] p { color: #6b7694; font-weight: 600; text-transform: uppercase; font-size: .72rem; letter-spacing: .6px; }
-div[data-testid="stMetricValue"] { color: #1f3b73; font-weight: 800; }
+/* KPI tiles */
+div[data-testid="stMetric"] { background: #0b1220; border-top: 6px solid #f59e0b; padding: 16px 18px; border-radius: 2px;
+                              box-shadow: 5px 5px 0 rgba(11,18,32,.25); }
+div[data-testid="stHorizontalBlock"] > div:nth-child(1) div[data-testid="stMetric"] { border-top-color: #f59e0b; }
+div[data-testid="stHorizontalBlock"] > div:nth-child(2) div[data-testid="stMetric"] { border-top-color: #2dd4bf; }
+div[data-testid="stHorizontalBlock"] > div:nth-child(3) div[data-testid="stMetric"] { border-top-color: #fb7185; }
+div[data-testid="stHorizontalBlock"] > div:nth-child(4) div[data-testid="stMetric"] { border-top-color: #a5b4fc; }
+div[data-testid="stHorizontalBlock"] > div:nth-child(5) div[data-testid="stMetric"] { border-top-color: #4ade80; }
+.stApp div[data-testid="stMetric"] * { color: #ffffff !important; }
+.stApp div[data-testid="stMetricLabel"] * { color: #fde68a !important; font-weight: 700; text-transform: uppercase; font-size: .74rem; letter-spacing: .5px; }
+.stApp div[data-testid="stMetricValue"] * { font-weight: 800; font-size: 1.65rem; }
+.stApp div[data-testid="stMetricDelta"] * { color: #fcd34d !important; font-weight: 700; }
 
-/* ---- Buttons */
-.stButton > button, .stDownloadButton > button {
-    background: linear-gradient(120deg, #4f46e5, #06b6d4); color: #ffffff; border: none;
-    border-radius: 12px; padding: .6rem 1.3rem; font-weight: 600;
-    box-shadow: 0 8px 20px rgba(79, 70, 229, .3); transition: all .2s ease;
-}
-.stButton > button:hover, .stDownloadButton > button:hover {
-    transform: translateY(-2px); box-shadow: 0 12px 26px rgba(6, 182, 212, .4); color: #ffffff; border: none;
-}
+/* buttons */
+.stButton > button, .stDownloadButton > button { background: #f59e0b; border: 2px solid #0b1220; border-radius: 2px; padding: .6rem 1.4rem;
+                                                 box-shadow: 4px 4px 0 #0b1220; transition: all .15s ease; }
+.stApp .stButton > button p, .stApp .stDownloadButton > button p { color: #0b1220 !important; font-weight: 800; }
+.stButton > button:hover, .stDownloadButton > button:hover { background: #fbbf24; transform: translate(-2px,-2px); box-shadow: 6px 6px 0 #0b1220; border-color: #0b1220; }
+.stButton > button:disabled { background: #cbd5e1; box-shadow: none; opacity: .9; }
+section[data-testid="stSidebar"] .stDownloadButton > button { border-color: #f59e0b; box-shadow: 4px 4px 0 #f59e0b; width: 100%; }
 
-/* ---- Alerts, expanders, tables, charts, uploaders */
-div[data-testid="stAlert"] { border-radius: 14px; border: none; box-shadow: 0 6px 18px rgba(31, 59, 115, .08); }
-div[data-testid="stExpander"] {
-    background: #ffffff; border: 1px solid #e6eaf7; border-radius: 16px; box-shadow: 0 6px 20px rgba(31, 59, 115, .06);
-}
-div[data-testid="stExpander"] summary { font-weight: 600; color: #1f3b73; }
-div[data-testid="stDataFrame"] {
-    border-radius: 14px; overflow: hidden; border: 1px solid #e6eaf7; box-shadow: 0 6px 20px rgba(31, 59, 115, .06);
-}
-div[data-testid="stPlotlyChart"] {
-    background: #ffffff; border-radius: 18px; padding: 10px; border: 1px solid #e6eaf7;
-    box-shadow: 0 8px 24px rgba(31, 59, 115, .08);
-}
-section[data-testid="stFileUploaderDropzone"], div[data-testid="stFileUploaderDropzone"] {
-    background: #ffffff; border: 2px dashed #a5b4fc; border-radius: 14px;
-}
-div[data-testid="stChatMessage"] { background: #ffffff; border-radius: 16px; border: 1px solid #e6eaf7; box-shadow: 0 4px 14px rgba(31, 59, 115, .06); }
-::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-thumb { background: #a5b4fc; border-radius: 8px; }
+/* panels */
+div[data-testid="stAlert"] { border: 2px solid #0b1220; border-radius: 2px; }
+div[data-testid="stExpander"] { background: #ffffff; border: 2px solid #0b1220; border-radius: 2px; box-shadow: 5px 5px 0 rgba(11,18,32,.15); }
+.stApp div[data-testid="stExpander"] summary * { color: #0b1220 !important; font-weight: 700; }
+div[data-testid="stDataFrame"] { border: 2px solid #0b1220; border-radius: 2px; box-shadow: 5px 5px 0 rgba(11,18,32,.15); }
+div[data-testid="stPlotlyChart"] { background: #ffffff; border: 2px solid #0b1220; border-radius: 2px; padding: 8px; box-shadow: 5px 5px 0 rgba(11,18,32,.15); }
+div[data-testid="stFileUploaderDropzone"] { background: #ffffff; border: 2px dashed #0b1220; border-radius: 2px; }
+.stApp div[data-testid="stFileUploaderDropzone"] * { color: #0b1220 !important; }
+div[data-testid="stChatMessage"] { background: #ffffff; border: 2px solid #0b1220; border-radius: 2px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #0b1220; }
 </style>
 """, unsafe_allow_html=True)
 
 # ---- default values for the sidebar widgets
 for k, v in {"biz_name": "My Distributor", "currency": "PKR", "opening_cash": 0.0, "min_cash": 0.0,
              "asof": date.today(), "include_new": True, "synthetic": False, "sample": None,
-             "chat": [], "insights": ""}.items():
+             "chat": [], "insights": "", "confirmed": False}.items():
     st.session_state.setdefault(k, v)
 
 # ---- sidebar: workspace
@@ -848,44 +845,52 @@ if st.session_state["synthetic"]:
     st.warning("SYNTHETIC DATA: everything shown comes from a fictional demo distributor. "
                "It is NOT real and says nothing about real-world performance.")
 
-tab_data, tab_dash, tab_rec, tab_pay, tab_fc, tab_scn, tab_ai, tab_rep = st.tabs(
-    ["Data", "Dashboard", "Receivables", "Payables", "Forecast", "Scenarios", "AI Assistant", "Report"])
+def confirm_upload():
+    st.session_state["confirmed"] = True
+
+
+if st.session_state["confirmed"]:
+    tab_dash, tab_rec, tab_pay, tab_fc, tab_scn, tab_ai, tab_rep, tab_data = st.tabs(
+        ["Dashboard", "Receivables", "Payables", "Forecast", "Scenarios", "AI Assistant", "Report", "Data"])
+    holder = tab_data
+else:
+    holder = st.container()
 
 # ---------------------------------------------------------------- DATA
 data, msgs = {}, []
-with tab_data:
-    st.subheader("Load your data")
-    st.button("Load sample data (SYNTHETIC)", on_click=load_sample)
-    if st.session_state["synthetic"]:
-        st.button("Clear sample data and upload my own", on_click=clear_sample)
-        data = st.session_state["sample"]
-    else:
-        st.write("Upload five CSV or Excel (.xlsx) files. Use column names exactly as shown; dates as YYYY-MM-DD.")
-        for key, sch in SCHEMAS.items():
-            f = st.file_uploader(f"{sch['label']}: {', '.join(sch['cols'])}", type=["csv", "xlsx"], key=f"up_{key}")
-            if f is not None:
-                try:
-                    raw = pd.read_csv(f) if f.name.lower().endswith(".csv") else pd.read_excel(f)
-                except Exception as e:
-                    msgs.append(("error", f"{sch['label']}: the file could not be read ({e})."))
-                    continue
-                df, mm = clean_table(key, raw)
-                msgs += mm
-                if df is not None:
-                    data[key] = df
-        msgs += cross_checks(data)
+with holder:
+    if not st.session_state["confirmed"]:
+        st.markdown('<div class="hero"><b>1.</b> Upload the five files &nbsp;&rsaquo;&nbsp; <b>2.</b> Press OK '
+                    '&nbsp;&rsaquo;&nbsp; <b>3.</b> Your dashboard opens automatically</div>', unsafe_allow_html=True)
+    st.subheader("Upload your data")
+    st.write("Upload five CSV or Excel (.xlsx) files. Use column names exactly as shown; dates as YYYY-MM-DD.")
+    for key, sch in SCHEMAS.items():
+        f = st.file_uploader(f"{sch['label']}: {', '.join(sch['cols'])}", type=["csv", "xlsx"], key=f"up_{key}")
+        if f is not None:
+            try:
+                raw = pd.read_csv(f) if f.name.lower().endswith(".csv") else pd.read_excel(f)
+            except Exception as e:
+                msgs.append(("error", f"{sch['label']}: the file could not be read ({e})."))
+                continue
+            df, mm = clean_table(key, raw)
+            msgs += mm
+            if df is not None:
+                data[key] = df
+    msgs += cross_checks(data)
     for level, text in msgs:
         {"error": st.error, "warning": st.warning, "success": st.success}[level](text)
-    if st.session_state["synthetic"]:
-        for key, sch in SCHEMAS.items():
-            with st.expander(f"{sch['label']} (synthetic) - {len(data[key]):,} rows"):
-                show(data[key], money=["amount"])
+    ready = all(k in data for k in SCHEMAS)
+    if not st.session_state["confirmed"]:
+        st.button("OK - Build my dashboard", on_click=confirm_upload, disabled=not ready)
+        if not ready:
+            st.caption(f"{len(data)} of 5 files loaded. The OK button turns on when all five are valid.")
 
-ready = all(k in data for k in SCHEMAS)
+if not st.session_state["confirmed"]:
+    st.stop()
 if not ready:
     for t in (tab_dash, tab_rec, tab_pay, tab_fc, tab_scn, tab_ai, tab_rep):
         with t:
-            st.info("Please load all five datasets in the Data tab (or click 'Load sample data') to see results.")
+            st.info("Please upload all five valid files in the Data tab to see results.")
     st.stop()
 
 # ---------------------------------------------------------------- CALCULATE EVERYTHING ONCE
@@ -909,6 +914,11 @@ if m["ignored"]:
     st.info(f"{m['ignored']} record(s) dated after the as-of date were ignored.")
 n_short = int(fc["Shortage?"].sum())
 low_i = int(fc["Closing cash"].idxmin())
+report_bytes = build_report(ctx)
+with st.sidebar:
+    st.divider()
+    st.download_button("Generate report", data=report_bytes, file_name="cashflow_ai_report.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="side_report")
 
 
 def shortage_panel(limit=15):
@@ -928,6 +938,16 @@ def shortage_panel(limit=15):
 
 
 # ---------------------------------------------------------------- DASHBOARD
+RISKCOL = {"High": "#dc2626", "Medium": "#f59e0b", "Low": "#16a34a", "n/a (cash only)": "#64748b"}
+
+
+def style(fig, h=340, title=None):
+    fig.update_layout(height=h, margin=dict(t=50 if title else 16, l=10, r=10, b=10),
+                      title=dict(text=title, font=dict(size=15, color="#0b1220")) if title else None,
+                      legend=dict(orientation="h", y=-0.18))
+    return fig
+
+
 with tab_dash:
     st.caption(DISCLAIMER)
     if n_short:
@@ -935,13 +955,61 @@ with tab_dash:
                  f"Lowest point: {money(fc.loc[low_i, 'Closing cash'])} in {fc.loc[low_i, 'Week']}.")
     else:
         st.success("No week is projected below the minimum cash threshold (under the stated assumptions).")
+    rc, pc = m["rec"], m["pay"]
     k = st.columns(5)
     k[0].metric("Opening cash", money(opening))
-    k[1].metric("Receivables outstanding", money(m["rec"]["outstanding"]), f"{money(m['rec']['overdue'])} overdue", delta_color="off")
-    k[2].metric("Payables outstanding", money(m["pay"]["outstanding"]), f"{money(m['pay']['overdue'])} overdue", delta_color="off")
+    k[1].metric("Receivables outstanding", money(rc["outstanding"]), f"{money(rc['overdue'])} overdue", delta_color="off")
+    k[2].metric("Payables outstanding", money(pc["outstanding"]), f"{money(pc['overdue'])} overdue", delta_color="off")
     k[3].metric("Lowest projected cash", money(fc.loc[low_i, "Closing cash"]), fc.loc[low_i, "Week"], delta_color="off")
     k[4].metric("Weeks below threshold", n_short)
+    k2 = st.columns(5)
+    k2[0].metric("Net position (AR - AP)", money(rc["outstanding"] - pc["outstanding"]))
+    k2[1].metric("Overdue receivables", f"{(rc['overdue'] / rc['outstanding'] if rc['outstanding'] else 0):.0%}")
+    k2[2].metric("High-risk retailers", int((m["beh"]["Risk"] == "High").sum()))
+    k2[3].metric("Typical days to collect", f"{m['port_days']:.0f}")
+    k2[4].metric("Weekly sales run-rate", money(m["weekly_sales"]))
+
     st.plotly_chart(forecast_chart(fc, threshold), key="dash_forecast_chart")
+
+    a1, a2 = st.columns(2)
+    with a1:
+        f1 = go.Figure(go.Bar(x=ageing["Days overdue"].astype(str), y=ageing["Outstanding"], marker_color="#f59e0b"))
+        st.plotly_chart(style(f1, 340, "Receivables ageing (days overdue)"), key="dash_ageing")
+    with a2:
+        rk = m["ret_bal"].groupby("Risk")["Outstanding"].sum().reset_index()
+        f2 = go.Figure(go.Pie(labels=rk["Risk"], values=rk["Outstanding"], hole=.55, textinfo="percent",
+                              marker=dict(colors=[RISKCOL.get(x, "#64748b") for x in rk["Risk"]])))
+        st.plotly_chart(style(f2, 340, "Outstanding by collection risk"), key="dash_risk")
+
+    b1, b2 = st.columns(2)
+    with b1:
+        t8 = m["ret_bal"].head(8).iloc[::-1]
+        f3 = go.Figure()
+        f3.add_bar(y=t8["Retailer"], x=t8["Outstanding"], orientation="h", name="Outstanding", marker_color="#0f766e")
+        f3.add_bar(y=t8["Retailer"], x=t8["Overdue"], orientation="h", name="Overdue", marker_color="#dc2626")
+        f3.update_layout(barmode="group")
+        st.plotly_chart(style(f3, 400, "Top retailers: outstanding vs overdue"), key="dash_ret")
+    with b2:
+        s8 = m["sup_bal"].head(8).iloc[::-1]
+        f4 = go.Figure()
+        f4.add_bar(y=s8["Supplier"], x=s8["Outstanding"], orientation="h", name="Outstanding", marker_color="#0b1220")
+        f4.add_bar(y=s8["Supplier"], x=s8["Overdue"], orientation="h", name="Overdue", marker_color="#f59e0b")
+        f4.update_layout(barmode="group")
+        st.plotly_chart(style(f4, 400, "Suppliers: outstanding vs overdue"), key="dash_sup")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        net = (fc["Total inflows"] - fc["Total outflows"]).tolist()
+        f5 = go.Figure(go.Bar(x=fc["Week"].astype(str), y=net, marker_color=["#16a34a" if v >= 0 else "#dc2626" for v in net]))
+        st.plotly_chart(style(f5, 360, "Weekly net cash flow"), key="dash_net")
+    with c2:
+        lo_v = scn["Lowest closing cash"].tolist()
+        f6 = go.Figure(go.Bar(y=scn["Scenario"], x=lo_v, orientation="h",
+                              marker_color=["#dc2626" if v < threshold else "#0f766e" for v in lo_v]))
+        f6.add_vline(x=threshold, line_dash="dash", line_color="#b45309")
+        f6.update_layout(yaxis=dict(autorange="reversed"))
+        st.plotly_chart(style(f6, 360, "Lowest cash by scenario (red = below threshold)"), key="dash_scn")
+
     st.subheader("Retailers to follow up (largest overdue balances)")
     top = m["ret_bal"].sort_values("Overdue", ascending=False).head(5)
     show(top[["Retailer", "Outstanding", "Overdue", "Risk"]], money=["Outstanding", "Overdue"])
@@ -1052,7 +1120,7 @@ with tab_scn:
     for name, f in curves.items():
         fig.add_trace(go.Scatter(x=f["Week"], y=f["Closing cash"], mode="lines+markers", name=name))
     fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=threshold, y1=threshold,
-                  line=dict(color="orange", dash="dash"))
+                  line=dict(color="#b45309", dash="dash"))
     fig.update_layout(title="Closing cash by scenario", height=460, legend=dict(orientation="h", y=-0.3))
     st.plotly_chart(fig, key="scn_curves_chart")
     if not st.session_state["include_new"]:
@@ -1087,6 +1155,6 @@ with tab_rep:
              "Payables, Supplier Balances, Scenarios, Assumptions.")
     if st.session_state["synthetic"]:
         st.warning("The report will be based on SYNTHETIC data. Do not present it as real performance.")
-    st.download_button("Download Excel report", data=build_report(ctx),
+    st.download_button("Download Excel report", data=report_bytes,
                        file_name="cashflow_ai_report.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

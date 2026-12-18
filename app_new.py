@@ -14,7 +14,9 @@ HOW THE FILE IS ORGANISED
   7. Excel report
   8. Streamlit user interface
 """
+import html as htmllib
 import io
+import re
 from datetime import date
 
 import numpy as np
@@ -687,19 +689,35 @@ def bill_view(o):
 
 
 def show(df, money=(), pct=(), dec1=()):
-    """Shows a table with readable number and date formats."""
+    """Shows a table with readable number and date formats (large Arial HTML table)."""
     d = df.copy()
     for c in d.columns:
         if pd.api.types.is_datetime64_any_dtype(d[c]):
             d[c] = d[c].dt.strftime("%d-%b-%Y")
+        elif d[c].dtype == object or str(d[c].dtype) == "category":
+            d[c] = d[c].astype(str).map(htmllib.escape)
+            if "risk" in str(c).lower():
+                d[c] = d[c].map(lambda v: f'<span class="bdg b-{v.split()[0].strip("()/")}">{v}</span>')
     fmt = {c: "{:,.0f}" for c in money if c in d.columns}
     fmt.update({c: "{:.0%}" for c in pct if c in d.columns})
     fmt.update({c: "{:.1f}" for c in dec1 if c in d.columns})
-    st.dataframe(d.style.format(fmt), hide_index=True)
+    try:
+        t = d.style.format(fmt, na_rep="-").hide(axis="index").to_html()
+        t = re.sub(r"\s*\n\s*", "", t)
+        st.markdown(f'<div class="tbl-wrap">{t}</div>', unsafe_allow_html=True)
+    except Exception:
+        st.dataframe(d.style.format(fmt), hide_index=True)
 
 
 def money(x):
     return f"{st.session_state['currency']} {x:,.0f}"
+
+
+def callout(kind, title, body):
+    """Large, high-contrast notice box. kind: warn | info | danger | ok."""
+    ico = {"warn": "!", "info": "i", "danger": "!", "ok": "&#10003;"}[kind]
+    st.markdown(f'<div class="callout {kind}"><div class="c-ico">{ico}</div><div><div class="c-title">{title}</div>'
+                f'<div class="c-body">{body}</div></div></div>', unsafe_allow_html=True)
 
 
 def forecast_chart(fc, threshold, title="13-week cash forecast"):
@@ -717,18 +735,20 @@ def forecast_chart(fc, threshold, title="13-week cash forecast"):
     fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=thr, y1=thr,
                   line=dict(color="#b45309", dash="dash"))
     fig.add_annotation(xref="paper", yref="y", x=1, y=thr, text="Minimum cash threshold",
-                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="#b45309"))
-    fig.update_layout(title=title, barmode="relative", height=430, legend=dict(orientation="h"))
+                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="#b45309", size=15))
+    fig.update_layout(title=title, barmode="relative", height=500, legend=dict(orientation="h", y=-0.2))
     return fig
 
 
 st.set_page_config(page_title="CashFlow AI - FMCG Distributor Edition", layout="wide")
 
 pio.templates["cf"] = go.layout.Template(layout=go.Layout(
-    font=dict(family="Arial, Helvetica, sans-serif", color="#0b1220", size=13),
+    font=dict(family="Arial, Helvetica, sans-serif", color="#0b1220", size=15),
+    title=dict(font=dict(size=19, color="#0b1220")), legend=dict(font=dict(size=14)),
+    hoverlabel=dict(font=dict(family="Arial, Helvetica, sans-serif", size=15)),
     paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
-    xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", tickfont=dict(color="#0b1220")),
-    yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", tickfont=dict(color="#0b1220")),
+    xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=14)),
+    yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=14)),
     colorway=["#0b1220", "#f59e0b", "#0f766e", "#dc2626", "#6366f1", "#16a34a"]))
 pio.templates.default = "cf"
 _plotly_chart = st.plotly_chart
@@ -807,6 +827,50 @@ div[data-testid="stPlotlyChart"] { background: #ffffff; border: 2px solid #0b122
 div[data-testid="stFileUploaderDropzone"] { background: #ffffff; border: 2px dashed #0b1220; border-radius: 2px; }
 .stApp div[data-testid="stFileUploaderDropzone"] * { color: #0b1220 !important; }
 div[data-testid="stChatMessage"] { background: #ffffff; border: 2px solid #0b1220; border-radius: 2px; }
+
+html { font-size: 17px !important; }
+.stApp p, .stApp li, .stApp label { font-size: 1rem; line-height: 1.55; }
+.stApp label p, .stApp [data-testid="stWidgetLabel"] p { font-weight: 700; font-size: 1rem; }
+.stApp [data-testid="stCaptionContainer"] * { font-size: .95rem !important; }
+.stApp h2 { font-size: 1.7rem !important; }
+.stApp h3 { font-size: 1.45rem !important; }
+.stApp button[data-baseweb="tab"] p { font-size: 1.05rem !important; }
+.stApp .stButton > button p, .stApp .stDownloadButton > button p { font-size: 1.05rem !important; }
+.stApp div[data-testid="stExpander"] summary * { font-size: 1.05rem !important; }
+.stApp input { font-size: 1rem !important; }
+div[data-testid="stAlert"] { padding: 14px 18px; }
+.stApp div[data-testid="stAlert"] p { font-size: 1.08rem; font-weight: 700; }
+
+/* KPI tiles: never cut off values */
+div[data-testid="stMetric"] { min-height: 132px; }
+.stApp div[data-testid="stMetricValue"], .stApp div[data-testid="stMetricValue"] * {
+    font-size: clamp(1.25rem, 1.7vw, 1.75rem) !important; font-weight: 800; white-space: normal !important;
+    overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; line-height: 1.2; }
+.stApp div[data-testid="stMetricLabel"] *, .stApp div[data-testid="stMetricLabel"] { white-space: normal !important; font-size: .85rem !important; }
+.stApp div[data-testid="stMetricDelta"], .stApp div[data-testid="stMetricDelta"] * { font-size: .95rem !important; white-space: normal !important; }
+
+/* callouts */
+.callout { display: flex; gap: 18px; align-items: flex-start; padding: 18px 22px; margin: 12px 0 18px 0; color: #0b1220;
+           border: 2px solid #0b1220; box-shadow: 6px 6px 0 #0b1220; font-family: Arial, Helvetica, sans-serif; }
+.callout .c-ico { flex: 0 0 48px; height: 48px; background: #0b1220; color: #ffffff; font-size: 1.7rem; font-weight: 900;
+                  display: flex; align-items: center; justify-content: center; }
+.callout .c-title { font-size: 1.2rem; font-weight: 900; text-transform: uppercase; letter-spacing: .8px; margin-bottom: 6px; color: #0b1220; }
+.callout .c-body { font-size: 1.12rem; line-height: 1.6; font-weight: 600; color: #0b1220; }
+.callout .c-body b { background: #0b1220; color: #ffffff; padding: 1px 8px; font-weight: 800; white-space: nowrap; }
+.callout.warn { background: #fff1b8; border-left: 16px solid #f59e0b; }
+.callout.info { background: #d4f4ee; border-left: 16px solid #0f766e; }
+.callout.danger { background: #ffd9d9; border-left: 16px solid #dc2626; }
+.callout.ok { background: #d6f5df; border-left: 16px solid #16a34a; }
+
+/* tables */
+.tbl-wrap { max-height: 560px; overflow: auto; background: #ffffff; border: 2px solid #0b1220; box-shadow: 5px 5px 0 rgba(11,18,32,.18); margin: 8px 0 18px 0; }
+.tbl-wrap table { border-collapse: collapse; width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 1rem; color: #0b1220; }
+.tbl-wrap th { position: sticky; top: 0; background: #0b1220; color: #ffffff; text-align: left; padding: 12px 14px; font-weight: 800; white-space: nowrap; z-index: 1; }
+.tbl-wrap td { padding: 10px 14px; border-bottom: 1px solid #cbd5e1; white-space: nowrap; font-weight: 500; font-variant-numeric: tabular-nums; }
+.tbl-wrap tbody tr:nth-child(even) td { background: #f1f5f9; }
+.tbl-wrap tbody tr:hover td { background: #fde68a; }
+.bdg { display: inline-block; padding: 2px 12px; font-weight: 800; border: 2px solid #0b1220; }
+.b-High { background: #fecaca; } .b-Medium { background: #fde68a; } .b-Low { background: #bbf7d0; } .b-n { background: #e2e8f0; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #0b1220; }
 </style>
@@ -943,18 +1007,19 @@ RISKCOL = {"High": "#dc2626", "Medium": "#f59e0b", "Low": "#16a34a", "n/a (cash 
 
 def style(fig, h=340, title=None):
     fig.update_layout(height=h, margin=dict(t=50 if title else 16, l=10, r=10, b=10),
-                      title=dict(text=title, font=dict(size=15, color="#0b1220")) if title else None,
+                      title=dict(text=title, font=dict(size=19, color="#0b1220")) if title else None,
                       legend=dict(orientation="h", y=-0.18))
     return fig
 
 
 with tab_dash:
-    st.caption(DISCLAIMER)
+    callout("warn", "Forecast notice", DISCLAIMER)
     if n_short:
-        st.error(f"CASH SHORTAGE WARNING: {n_short} of 13 weeks are projected below the minimum threshold of {money(threshold)}. "
-                 f"Lowest point: {money(fc.loc[low_i, 'Closing cash'])} in {fc.loc[low_i, 'Week']}.")
+        callout("danger", "Cash shortage warning",
+                f"<b>{n_short} of 13</b> weeks are projected below the minimum threshold of <b>{money(threshold)}</b>. "
+                f"Lowest point: <b>{money(fc.loc[low_i, 'Closing cash'])}</b> in <b>{fc.loc[low_i, 'Week']}</b>.")
     else:
-        st.success("No week is projected below the minimum cash threshold (under the stated assumptions).")
+        callout("ok", "Cash position healthy", "No week is projected below the minimum cash threshold (under the stated assumptions).")
     rc, pc = m["rec"], m["pay"]
     k = st.columns(5)
     k[0].metric("Opening cash", money(opening))
@@ -974,12 +1039,12 @@ with tab_dash:
     a1, a2 = st.columns(2)
     with a1:
         f1 = go.Figure(go.Bar(x=ageing["Days overdue"].astype(str), y=ageing["Outstanding"], marker_color="#f59e0b"))
-        st.plotly_chart(style(f1, 340, "Receivables ageing (days overdue)"), key="dash_ageing")
+        st.plotly_chart(style(f1, 400, "Receivables ageing (days overdue)"), key="dash_ageing")
     with a2:
         rk = m["ret_bal"].groupby("Risk")["Outstanding"].sum().reset_index()
-        f2 = go.Figure(go.Pie(labels=rk["Risk"], values=rk["Outstanding"], hole=.55, textinfo="percent",
+        f2 = go.Figure(go.Pie(labels=rk["Risk"], values=rk["Outstanding"], hole=.55, textinfo="percent", textposition="outside", textfont=dict(size=16, color="#0b1220"),
                               marker=dict(colors=[RISKCOL.get(x, "#64748b") for x in rk["Risk"]])))
-        st.plotly_chart(style(f2, 340, "Outstanding by collection risk"), key="dash_risk")
+        st.plotly_chart(style(f2, 400, "Outstanding by collection risk"), key="dash_risk")
 
     b1, b2 = st.columns(2)
     with b1:
@@ -988,27 +1053,28 @@ with tab_dash:
         f3.add_bar(y=t8["Retailer"], x=t8["Outstanding"], orientation="h", name="Outstanding", marker_color="#0f766e")
         f3.add_bar(y=t8["Retailer"], x=t8["Overdue"], orientation="h", name="Overdue", marker_color="#dc2626")
         f3.update_layout(barmode="group")
-        st.plotly_chart(style(f3, 400, "Top retailers: outstanding vs overdue"), key="dash_ret")
+        st.plotly_chart(style(f3, 460, "Top retailers: outstanding vs overdue"), key="dash_ret")
     with b2:
         s8 = m["sup_bal"].head(8).iloc[::-1]
         f4 = go.Figure()
         f4.add_bar(y=s8["Supplier"], x=s8["Outstanding"], orientation="h", name="Outstanding", marker_color="#0b1220")
         f4.add_bar(y=s8["Supplier"], x=s8["Overdue"], orientation="h", name="Overdue", marker_color="#f59e0b")
         f4.update_layout(barmode="group")
-        st.plotly_chart(style(f4, 400, "Suppliers: outstanding vs overdue"), key="dash_sup")
+        st.plotly_chart(style(f4, 460, "Suppliers: outstanding vs overdue"), key="dash_sup")
 
     c1, c2 = st.columns(2)
     with c1:
         net = (fc["Total inflows"] - fc["Total outflows"]).tolist()
         f5 = go.Figure(go.Bar(x=fc["Week"].astype(str), y=net, marker_color=["#16a34a" if v >= 0 else "#dc2626" for v in net]))
-        st.plotly_chart(style(f5, 360, "Weekly net cash flow"), key="dash_net")
+        f5.update_xaxes(tickangle=-40)
+        st.plotly_chart(style(f5, 440, "Weekly net cash flow"), key="dash_net")
     with c2:
         lo_v = scn["Lowest closing cash"].tolist()
         f6 = go.Figure(go.Bar(y=scn["Scenario"], x=lo_v, orientation="h",
                               marker_color=["#dc2626" if v < threshold else "#0f766e" for v in lo_v]))
         f6.add_vline(x=threshold, line_dash="dash", line_color="#b45309")
         f6.update_layout(yaxis=dict(autorange="reversed"))
-        st.plotly_chart(style(f6, 360, "Lowest cash by scenario (red = below threshold)"), key="dash_scn")
+        st.plotly_chart(style(f6, 440, "Lowest cash by scenario (red = below threshold)"), key="dash_scn")
 
     st.subheader("Retailers to follow up (largest overdue balances)")
     top = m["ret_bal"].sort_values("Overdue", ascending=False).head(5)
@@ -1037,16 +1103,17 @@ with tab_rec:
     c[1].metric("Current (not yet due)", money(r["current"]))
     c[2].metric("Overdue", money(r["overdue"]))
     c[3].metric("Invoices with partial payment", int(((m["inv"]["paid"] > 0) & m["inv"]["is_open"]).sum()))
-    st.info(f"Reconciliation: invoiced {money(r['total'])} - received {money(r['paid'])} + overpayments {money(r['overpaid'])} "
-            f"= outstanding {money(r['total'] - r['paid'] + r['overpaid'])} "
-            f"(system total: {money(r['outstanding'])}). Partial payments reduce the invoice balance; unmatched payments are excluded.")
+    callout("info", "Reconciliation check",
+            f"Invoiced <b>{money(r['total'])}</b> &minus; Received <b>{money(r['paid'])}</b> + Overpayments <b>{money(r['overpaid'])}</b> "
+            f"= Outstanding <b>{money(r['total'] - r['paid'] + r['overpaid'])}</b> (system total: <b>{money(r['outstanding'])}</b>). "
+            f"Partial payments reduce the invoice balance; unmatched payments are excluded.")
     st.markdown("**Invoice ageing (days past due date)**")
     left, right = st.columns([1, 2])
     with left:
         show(ageing, money=["Outstanding"])
     with right:
         fig = go.Figure(go.Bar(x=ageing["Days overdue"], y=ageing["Outstanding"], marker_color="#1f3b73"))
-        fig.update_layout(height=280, margin=dict(t=10))
+        fig.update_layout(height=380, margin=dict(t=10))
         st.plotly_chart(fig, key="rec_ageing_chart")
     st.markdown("**Retailer-wise balances**")
     show(m["ret_bal"], money=["Invoiced", "Paid", "Outstanding", "Overdue"])
@@ -1087,13 +1154,13 @@ with tab_pay:
     wk["Total"] = wk["Open-bill payments"] + wk["New-purchase payments"]
     show(wk, money=["Open-bill payments", "New-purchase payments", "Total"])
     fig = go.Figure(go.Bar(x=wk["Week"], y=wk["Total"], marker_color="#d9534f"))
-    fig.update_layout(height=300, margin=dict(t=10))
+    fig.update_layout(height=380, margin=dict(t=10))
     st.plotly_chart(fig, key="pay_weekly_chart")
 
 # ---------------------------------------------------------------- FORECAST
 with tab_fc:
     st.subheader("13-week cash-flow forecast")
-    st.warning(DISCLAIMER)
+    callout("warn", "Forecast notice", DISCLAIMER)
     money_cols = [c for c in fc.columns if c not in ("Week", "Week start", "Week end", "Shortage?")]
     show(fc, money=money_cols)
     ok = bool(np.allclose(fc["Opening cash"] + fc["Total inflows"] - fc["Total outflows"], fc["Closing cash"]))
@@ -1114,14 +1181,14 @@ with tab_fc:
 # ---------------------------------------------------------------- SCENARIOS
 with tab_scn:
     st.subheader("What-if scenarios")
-    st.caption("Each scenario changes only the stated item; everything else stays as in the base case. " + DISCLAIMER)
+    callout("warn", "Forecast notice", "Each scenario changes only the stated item; everything else stays as in the base case. " + DISCLAIMER)
     show(scn, money=["Lowest closing cash", "Closing cash W13", "Largest shortfall"])
     fig = go.Figure()
     for name, f in curves.items():
         fig.add_trace(go.Scatter(x=f["Week"], y=f["Closing cash"], mode="lines+markers", name=name))
     fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=threshold, y1=threshold,
                   line=dict(color="#b45309", dash="dash"))
-    fig.update_layout(title="Closing cash by scenario", height=460, legend=dict(orientation="h", y=-0.3))
+    fig.update_layout(title="Closing cash by scenario", height=580, legend=dict(orientation="h", y=-0.35))
     st.plotly_chart(fig, key="scn_curves_chart")
     if not st.session_state["include_new"]:
         st.info("'Sales collections reduced 15%' has no effect while run-rate new sales are switched off in the sidebar.")

@@ -735,7 +735,7 @@ def forecast_chart(fc, threshold, title="13-week cash forecast"):
     fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=thr, y1=thr,
                   line=dict(color="#b45309", dash="dash"))
     fig.add_annotation(xref="paper", yref="y", x=1, y=thr, text="Minimum cash threshold",
-                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="#b45309", size=15))
+                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="#b45309", size=12))
     fig.update_layout(title=title, barmode="relative", height=380, legend=dict(orientation="h", y=-0.2))
     return fig
 
@@ -743,12 +743,12 @@ def forecast_chart(fc, threshold, title="13-week cash forecast"):
 st.set_page_config(page_title="CashFlow AI - FMCG Distributor Edition", layout="wide")
 
 pio.templates["cf"] = go.layout.Template(layout=go.Layout(
-    font=dict(family="Arial, Helvetica, sans-serif", color="#0b1220", size=15),
-    title=dict(font=dict(size=19, color="#0b1220")), legend=dict(font=dict(size=14)),
-    hoverlabel=dict(font=dict(family="Arial, Helvetica, sans-serif", size=15)),
+    font=dict(family="Arial, Helvetica, sans-serif", color="#0b1220", size=12),
+    title=dict(font=dict(size=15, color="#0b1220")), legend=dict(font=dict(size=12)),
+    hoverlabel=dict(font=dict(family="Arial, Helvetica, sans-serif", size=12)),
     paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
-    xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=14)),
-    yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=14)),
+    xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
+    yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
     colorway=["#0b1220", "#f59e0b", "#0f766e", "#dc2626", "#6366f1", "#16a34a"]))
 pio.templates.default = "cf"
 _plotly_chart = st.plotly_chart
@@ -904,6 +904,44 @@ div[data-testid="stFileUploaderDropzone"] { padding: .4rem .8rem !important; }
 .stButton > button, .stDownloadButton > button { padding: .3rem 1.1rem !important; box-shadow: 3px 3px 0 #0b1220; }
 section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: .5rem 1rem !important; }
 section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] { gap: .3rem !important; }
+
+/* ---- AIRY + SMALL FONT LAYOUT ---- */
+html { font-size: 13px !important; }
+.block-container { padding: 1.4rem 2rem 2.5rem 2rem !important; }
+header[data-testid="stHeader"] { height: 2.4rem; }
+div[data-testid="stVerticalBlock"] { gap: 1rem !important; }
+div[data-testid="stHorizontalBlock"] { gap: 1.2rem !important; }
+.stApp h1 { font-size: 1.6rem !important; padding: .8rem 1.3rem !important; margin: 0 0 .8rem 0 !important; }
+.stApp h2 { font-size: 1.35rem !important; margin: 1rem 0 .4rem 0 !important; }
+.stApp h3 { font-size: 1.2rem !important; margin: 1rem 0 .4rem 0 !important; }
+.stApp [data-testid="stMarkdownContainer"] p { margin: 0 0 .5rem 0; }
+.stApp hr { margin: 1rem 0 !important; }
+div[data-testid="stMetric"] { padding: 14px 18px !important; min-height: 100px !important; }
+.stApp div[data-testid="stMetricValue"], .stApp div[data-testid="stMetricValue"] * { font-size: clamp(1.05rem, 1.4vw, 1.45rem) !important; }
+.stApp div[data-testid="stMetricLabel"] *, .stApp div[data-testid="stMetricLabel"] { font-size: .78rem !important; }
+.stApp div[data-testid="stMetricDelta"], .stApp div[data-testid="stMetricDelta"] * { font-size: .85rem !important; }
+div[data-baseweb="tab-list"] { padding: 6px; gap: 6px; }
+button[data-baseweb="tab"] { padding: 9px 22px !important; }
+.stApp button[data-baseweb="tab"] p { font-size: 1rem !important; }
+div[data-testid="stTabs"] [data-baseweb="tab-panel"] { padding-top: 1rem !important; }
+.callout { padding: 14px 20px; margin: 6px 0 14px 0; gap: 16px; }
+.callout .c-ico { flex: 0 0 40px; height: 40px; font-size: 1.3rem; }
+.callout .c-title { font-size: 1rem; margin-bottom: 4px; }
+.callout .c-body { font-size: 1rem; line-height: 1.6; }
+.hero { padding: 14px 20px; margin: 6px 0 14px 0; font-size: 1rem; }
+.tbl-wrap { max-height: 380px; margin: 6px 0 16px 0; }
+.tbl-wrap th { padding: 10px 16px; }
+.tbl-wrap td { padding: 8px 16px; }
+div[data-testid="stAlert"] { padding: 12px 16px !important; }
+.stApp div[data-testid="stAlert"] p { font-size: 1rem; }
+div[data-testid="stPlotlyChart"] { padding: 10px; }
+div[data-testid="stExpander"] details > div { padding: .8rem 1.2rem !important; }
+div[data-testid="stFileUploaderDropzone"] { padding: 1rem 1.2rem !important; }
+.stButton > button, .stDownloadButton > button { padding: .5rem 1.5rem !important; }
+.stApp .stButton > button p, .stApp .stDownloadButton > button p { font-size: 1rem !important; }
+.stApp div[data-testid="stExpander"] summary * { font-size: 1rem !important; }
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: 1.2rem 1.3rem !important; }
+section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] { gap: .8rem !important; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #0b1220; }
 </style>
@@ -1039,8 +1077,8 @@ RISKCOL = {"High": "#dc2626", "Medium": "#f59e0b", "Low": "#16a34a", "n/a (cash 
 
 
 def style(fig, h=340, title=None):
-    fig.update_layout(height=h, margin=dict(t=44 if title else 10, l=8, r=8, b=6),
-                      title=dict(text=title, font=dict(size=19, color="#0b1220")) if title else None,
+    fig.update_layout(height=h, margin=dict(t=46 if title else 12, l=12, r=12, b=10),
+                      title=dict(text=title, font=dict(size=14, color="#0b1220")) if title else None,
                       legend=dict(orientation="h", y=-0.18))
     return fig
 
@@ -1074,7 +1112,7 @@ with tab_dash:
     with g2:
         rk = m["ret_bal"].groupby("Risk")["Outstanding"].sum().reset_index()
         f2 = go.Figure(go.Pie(labels=rk["Risk"], values=rk["Outstanding"], hole=.55, textinfo="percent", textposition="outside",
-                              textfont=dict(size=16, color="#0b1220"),
+                              textfont=dict(size=12, color="#0b1220"),
                               marker=dict(colors=[RISKCOL.get(x, "#64748b") for x in rk["Risk"]])))
         st.plotly_chart(style(f2, 330, "Outstanding by collection risk"), key="dash_risk")
 

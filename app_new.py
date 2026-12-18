@@ -723,6 +723,98 @@ def forecast_chart(fc, threshold, title="13-week cash forecast"):
 
 st.set_page_config(page_title="CashFlow AI - FMCG Distributor Edition", layout="wide")
 
+# ---- UI DESIGN (styling only; no logic changes)
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+html, body, [class*="css"], .stApp { font-family: 'Inter', sans-serif; }
+.stApp { background: linear-gradient(160deg, #f4f7fe 0%, #eef2fb 45%, #f8f5ff 100%); }
+.block-container { padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1400px; }
+header[data-testid="stHeader"] { background: transparent; }
+
+/* ---- Title banner */
+h1 {
+    background: linear-gradient(120deg, #1f3b73 0%, #4f46e5 55%, #06b6d4 100%);
+    color: #ffffff !important; -webkit-text-fill-color: #ffffff;
+    padding: 1.1rem 1.6rem !important; border-radius: 18px; margin-bottom: .35rem !important;
+    font-weight: 800 !important; letter-spacing: -0.5px; font-size: 2rem !important;
+    box-shadow: 0 12px 30px rgba(79, 70, 229, .28);
+}
+[data-testid="stCaptionContainer"] { color: #5b6784; }
+h2, h3 { color: #1f3b73; font-weight: 700 !important; letter-spacing: -0.3px; }
+
+/* ---- Sidebar */
+section[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #14224a 0%, #1f2f6b 55%, #2b2a7a 100%);
+    border-right: none; box-shadow: 4px 0 24px rgba(20, 34, 74, .25);
+}
+section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3,
+section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] span, section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
+    color: #e8ecfb !important; -webkit-text-fill-color: #e8ecfb;
+}
+section[data-testid="stSidebar"] h2 { border-bottom: 2px solid rgba(255,255,255,.18); padding-bottom: .5rem; }
+section[data-testid="stSidebar"] input { color: #14224a !important; -webkit-text-fill-color: #14224a; border-radius: 10px; }
+section[data-testid="stSidebar"] hr { border-color: rgba(255,255,255,.18); }
+
+/* ---- Tabs as pills */
+div[data-baseweb="tab-list"] {
+    gap: 8px; background: #ffffff; padding: 8px; border-radius: 16px;
+    box-shadow: 0 6px 22px rgba(31, 59, 115, .08); flex-wrap: wrap;
+}
+button[data-baseweb="tab"] {
+    border-radius: 12px; padding: 10px 18px; font-weight: 600; color: #5b6784;
+    background: transparent; transition: all .2s ease; height: auto;
+}
+button[data-baseweb="tab"]:hover { background: #eef1ff; color: #4f46e5; }
+button[data-baseweb="tab"][aria-selected="true"] {
+    background: linear-gradient(120deg, #1f3b73, #4f46e5); color: #ffffff !important;
+    box-shadow: 0 6px 16px rgba(79, 70, 229, .35);
+}
+div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] { display: none; }
+
+/* ---- Metric cards */
+div[data-testid="stMetric"] {
+    background: #ffffff; border-radius: 18px; padding: 18px 20px;
+    border: 1px solid #e6eaf7; border-left: 6px solid #4f46e5;
+    box-shadow: 0 8px 24px rgba(31, 59, 115, .08); transition: transform .2s ease, box-shadow .2s ease;
+}
+div[data-testid="stMetric"]:hover { transform: translateY(-4px); box-shadow: 0 14px 32px rgba(79, 70, 229, .18); }
+div[data-testid="stMetricLabel"] p { color: #6b7694; font-weight: 600; text-transform: uppercase; font-size: .72rem; letter-spacing: .6px; }
+div[data-testid="stMetricValue"] { color: #1f3b73; font-weight: 800; }
+
+/* ---- Buttons */
+.stButton > button, .stDownloadButton > button {
+    background: linear-gradient(120deg, #4f46e5, #06b6d4); color: #ffffff; border: none;
+    border-radius: 12px; padding: .6rem 1.3rem; font-weight: 600;
+    box-shadow: 0 8px 20px rgba(79, 70, 229, .3); transition: all .2s ease;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+    transform: translateY(-2px); box-shadow: 0 12px 26px rgba(6, 182, 212, .4); color: #ffffff; border: none;
+}
+
+/* ---- Alerts, expanders, tables, charts, uploaders */
+div[data-testid="stAlert"] { border-radius: 14px; border: none; box-shadow: 0 6px 18px rgba(31, 59, 115, .08); }
+div[data-testid="stExpander"] {
+    background: #ffffff; border: 1px solid #e6eaf7; border-radius: 16px; box-shadow: 0 6px 20px rgba(31, 59, 115, .06);
+}
+div[data-testid="stExpander"] summary { font-weight: 600; color: #1f3b73; }
+div[data-testid="stDataFrame"] {
+    border-radius: 14px; overflow: hidden; border: 1px solid #e6eaf7; box-shadow: 0 6px 20px rgba(31, 59, 115, .06);
+}
+div[data-testid="stPlotlyChart"] {
+    background: #ffffff; border-radius: 18px; padding: 10px; border: 1px solid #e6eaf7;
+    box-shadow: 0 8px 24px rgba(31, 59, 115, .08);
+}
+section[data-testid="stFileUploaderDropzone"], div[data-testid="stFileUploaderDropzone"] {
+    background: #ffffff; border: 2px dashed #a5b4fc; border-radius: 14px;
+}
+div[data-testid="stChatMessage"] { background: #ffffff; border-radius: 16px; border: 1px solid #e6eaf7; box-shadow: 0 4px 14px rgba(31, 59, 115, .06); }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #a5b4fc; border-radius: 8px; }
+</style>
+""", unsafe_allow_html=True)
+
 # ---- default values for the sidebar widgets
 for k, v in {"biz_name": "My Distributor", "currency": "PKR", "opening_cash": 0.0, "min_cash": 0.0,
              "asof": date.today(), "include_new": True, "synthetic": False, "sample": None,

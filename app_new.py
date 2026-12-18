@@ -15,7 +15,11 @@ HOW THE FILE IS ORGANISED
   8. Streamlit user interface
 """
 import html as htmllib
+import difflib
 import io
+import unicodedata
+import warnings
+import zipfile
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -847,12 +851,12 @@ def daily_chart(dd, thr):
     x = dd["Date"]
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.68, 0.32], vertical_spacing=0.07)
     fig.add_scatter(x=x, y=dd["P90"], line=dict(width=0), showlegend=False, hoverinfo="skip", row=1, col=1)
-    fig.add_scatter(x=x, y=dd["P10"], line=dict(width=0), fill="tonexty", fillcolor="rgba(11,107,79,.16)", name="80% range", row=1, col=1)
-    fig.add_scatter(x=x, y=dd["Closing cash"], mode="lines+markers", name="Expected cash", line=dict(color="#0b3d2e", width=3), row=1, col=1)
-    fig.add_hline(y=thr, line_dash="dash", line_color="#b3261e", annotation_text="Minimum cash", row=1, col=1)
+    fig.add_scatter(x=x, y=dd["P10"], line=dict(width=0), fill="tonexty", fillcolor="rgba(91,61,245,.14)", name="80% range", row=1, col=1)
+    fig.add_scatter(x=x, y=dd["Closing cash"], mode="lines+markers", name="Expected cash", line=dict(color="#5b3df5", width=3), row=1, col=1)
+    fig.add_hline(y=thr, line_dash="dash", line_color="#ff4d6d", annotation_text="Minimum cash", row=1, col=1)
     ch = dd["Chance %"].round(0)
     fig.add_bar(x=x, y=ch, name="Chance below minimum", row=2, col=1,
-                marker_color=["#b3261e" if v >= 50 else "#d9a400" if v >= 20 else "#2e7d6b" for v in ch])
+                marker_color=["#ff4d6d" if v >= 50 else "#d9a400" if v >= 20 else "#12b886" for v in ch])
     fig.update_yaxes(range=[0, 105], ticksuffix="%", row=2, col=1)
     fig.update_layout(height=520, legend=dict(orientation="h", y=-0.1), margin=dict(t=20, l=12, r=12, b=10))
     return fig
@@ -1054,26 +1058,35 @@ except Exception:
 DASH_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:Inter,Segoe UI,system-ui,sans-serif;background:#f5f3ee;color:#14231c;font-size:13px;padding:2px}
-.top{display:flex;justify-content:space-between;align-items:center;background:#0b3d2e;color:#f5f3ee;padding:12px 18px;border-bottom:4px solid #b8912f}
-.top h1{font-size:18px;letter-spacing:-.2px}.top small{color:#d7cfae;font-size:11.5px}
-.pill{display:inline-block;background:#b8912f;color:#14231c;padding:3px 10px;border-radius:12px;font-weight:700;font-size:11px;margin-left:8px}
+body{font-family:Inter,Segoe UI,system-ui,sans-serif;background:#f6f5ff;color:#14122b;font-size:13px;padding:2px}
+.top{display:flex;justify-content:space-between;align-items:center;background:#5b3df5;color:#f6f5ff;padding:12px 18px;border-bottom:4px solid #ffb020}
+.top h1{font-size:18px;letter-spacing:-.2px}.top small{color:#cfc8ff;font-size:11.5px}
+.pill{display:inline-block;background:#ffb020;color:#14122b;padding:3px 10px;border-radius:12px;font-weight:700;font-size:11px;margin-left:8px}
 .kpis{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin:12px 0}
-.kpi{background:#fff;border:1px solid #d9d5c9;border-top:3px solid #0b3d2e;padding:10px 12px}
-.kpi .l{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:#4b5a52;font-weight:700}
-.kpi .v{font-size:19px;font-weight:700;margin:4px 0 2px;color:#0b3d2e;letter-spacing:-.02em}.kpi .s{font-size:11px;color:#4b5a52}
-.kpi.bad{border-top-color:#b3261e}.kpi.bad .v{color:#b3261e}.kpi.warn{border-top-color:#b8912f}.kpi.warn .v{color:#8a6a12}
-.ins{background:#fff;border:1px solid #d9d5c9;border-left:5px solid #b8912f;padding:9px 14px;margin-bottom:12px;display:flex;gap:22px;flex-wrap:wrap}
-.ins b{color:#0b3d2e}
+.kpi{background:#fff;border:1px solid #e3e0f5;border-top:3px solid #5b3df5;padding:10px 12px}
+.kpi .l{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:#5d5b7a;font-weight:700}
+.kpi .v{font-size:19px;font-weight:700;margin:4px 0 2px;color:#5b3df5;letter-spacing:-.02em}.kpi .s{font-size:11px;color:#5d5b7a}
+.kpi.bad{border-top-color:#ff4d6d}.kpi.bad .v{color:#ff4d6d}.kpi.warn{border-top-color:#ffb020}.kpi.warn .v{color:#8a6a12}
+.ins{background:#fff;border:1px solid #e3e0f5;border-left:5px solid #ffb020;padding:9px 14px;margin-bottom:12px;display:flex;gap:22px;flex-wrap:wrap}
+.ins b{color:#5b3df5}
 .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:12px}
-.card{background:#fff;border:1px solid #d9d5c9;padding:10px 12px;min-width:0}
-.card h4{font-size:12.5px;color:#0b3d2e;margin-bottom:6px;display:flex;justify-content:space-between;border-bottom:1px solid #e8e4d8;padding-bottom:5px}
-.card h4 span{font-weight:400;color:#6b766f;font-size:11px}
+.card{background:#fff;border:1px solid #e3e0f5;padding:10px 12px;min-width:0}
+.card h4{font-size:12.5px;color:#5b3df5;margin-bottom:6px;display:flex;justify-content:space-between;border-bottom:1px solid #ece9fa;padding-bottom:5px}
+.card h4 span{font-weight:400;color:#7a7896;font-size:11px}
 .s3{grid-column:span 3}.s4{grid-column:span 4}.s8{grid-column:span 8}
 .news li{list-style:none;padding:5px 0;border-bottom:1px solid #eee;line-height:1.35}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
-.kpi,.card,.ins,.top{border-radius:12px;box-shadow:0 1px 2px rgba(11,61,46,.05),0 6px 18px rgba(11,61,46,.06)}
+.kpi,.card,.ins,.top{border-radius:12px;box-shadow:0 1px 2px rgba(91,61,245,.05),0 6px 18px rgba(91,61,245,.06)}
 @media(max-width:1000px){.card{grid-column:span 12!important}.kpis{grid-template-columns:repeat(2,1fr)}}
+
+body{background:transparent}
+.top{background:linear-gradient(110deg,#14122b,#3b1e7a 55%,#5b3df5);border-bottom:none;border-radius:22px}
+.pill{background:#c8f560;color:#14122b}
+.kpi{background:rgba(255,255,255,.86);border:1px solid #fff;border-top:1px solid #fff;border-radius:20px;position:relative;overflow:hidden;box-shadow:0 12px 32px rgba(91,61,245,.12)}
+.kpi:before{content:"";position:absolute;left:0;top:0;width:100%;height:4px;background:linear-gradient(90deg,#5b3df5,#ff4d6d)}
+.kpi.bad:before{background:#ff4d6d}.kpi.warn:before{background:#ffb020}
+.card{background:rgba(255,255,255,.88);border:1px solid #fff;border-radius:20px;box-shadow:0 12px 32px rgba(91,61,245,.11)}
+.ins{border-left:0;border-radius:20px;background:linear-gradient(95deg,#fff,#efeaff)}
 """
 
 
@@ -1087,7 +1100,7 @@ def dash_html(c):
     m, fc, ml, mc, cur, thr, op = c["m"], c["fc"], c["ml"], c["mc"], c["cur"], c["threshold"], c["opening"]
     r, p, path, stress = m["rec"], m["pay"], c["ml"]["path"], c["stress"]
     wk = path["Week"].str.split(" ").str[0].tolist()
-    G, GOLD, RED, TEAL = "#0b3d2e", "#b8912f", "#b3261e", "#2e7d6b"
+    G, GOLD, RED, TEAL = "#5b3df5", "#ffb020", "#ff4d6d", "#12b886"
 
     def fh(fig, h, top=8):
         fig.update_layout(height=h, margin=dict(t=top, l=6, r=6, b=6), title=None)
@@ -1103,7 +1116,7 @@ def dash_html(c):
     # 1 cash path with risk band
     f1 = go.Figure()
     f1.add_scatter(x=wk, y=path["P90"], line=dict(width=0), showlegend=False, hoverinfo="skip")
-    f1.add_scatter(x=wk, y=path["P10"], line=dict(width=0), fill="tonexty", fillcolor="rgba(11,107,79,.16)", name="80% range")
+    f1.add_scatter(x=wk, y=path["P10"], line=dict(width=0), fill="tonexty", fillcolor="rgba(91,61,245,.14)", name="80% range")
     f1.add_scatter(x=wk, y=path["Closing"], mode="lines+markers", name="Expected cash", line=dict(color=G, width=3))
     f1.add_scatter(x=wk, y=fc["Closing cash"], mode="lines", name="Invoice-engine path", line=dict(color=GOLD, width=2, dash="dot"))
     f1.add_hline(y=thr, line_dash="dash", line_color=RED, annotation_text="Minimum cash", annotation_font=dict(size=11, color=RED))
@@ -1134,12 +1147,12 @@ def dash_html(c):
     t = ml["tbl"]
     if len(t):
         f7 = go.Figure(go.Bar(y=t["Model"], x=t["Accuracy %"], orientation="h", text=[f"{v:.0f}%" for v in t["Accuracy %"]],
-                              textposition="auto", marker_color=[G if v == ml["best"] else "#9fb3aa" for v in t["Model"]]))
+                              textposition="auto", marker_color=[G if v == ml["best"] else "#b9b1f2" for v in t["Model"]]))
         f7.update_layout(yaxis=dict(autorange="reversed"))
         f7.update_xaxes(range=[0, 100], ticksuffix="%")
         acc_body = fh(f7, 230)
     else:
-        acc_body = '<p style="padding:30px 0;color:#6b766f">Not enough history to back-test (needs about 14 weeks).</p>'
+        acc_body = '<p style="padding:30px 0;color:#7a7896">Not enough history to back-test (needs about 14 weeks).</p>'
     f8 = go.Figure(go.Bar(x=wk, y=path["Net"], marker_color=[TEAL if v >= 0 else RED for v in path["Net"]]))
 
     # numbers in words
@@ -1170,7 +1183,7 @@ def dash_html(c):
     fmt = lambda v, u="%": "n/a" if v is None else f"{v:.1f}{u}"
     col = {"Pressure": RED, "Relief": TEAL, "Neutral": "#9aa39d"}
     news = "".join(f'<li><span class="dot" style="background:{col[n["Signal"]]}"></span>{htmllib.escape(n["Headline"])[:105]} '
-                   f'<i style="color:#6b766f">({htmllib.escape(n["Source"])})</i></li>' for n in mc["news"][:5]) or "<li>News feeds not reachable right now.</li>"
+                   f'<i style="color:#7a7896">({htmllib.escape(n["Source"])})</i></li>' for n in mc["news"][:5]) or "<li>News feeds not reachable right now.</li>"
     mac = (f'<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px"><span>Inflation <b>{fmt(cpi_u)}</b></span>'
            f'<span>PKR vs last yr <b>{fmt(mc["dep"])}</b></span><span>GDP <b>{fmt(mc["gdp"])}</b></span>'
            f'<span>USD/PKR <b>{fmt(mc["usd"], "")}</b></span><span>News pressure <b>{mc["neg_share"]:.0f}%</b></span></div><ul class="news">{news}</ul>')
@@ -1193,6 +1206,429 @@ def dash_html(c):
             f'<div class="grid">{cards}</div></body></html>')
 
 
+# =====================================================================
+# 10. DENORMALISED FILE -> 5 RELATED TABLES  (+ strong data cleaning)
+# =====================================================================
+FILES = {"sales": "sales_invoices.csv", "cust_pay": "customer_payments.csv", "bills": "supplier_bills.csv",
+         "sup_pay": "supplier_payments.csv", "expenses": "expenses.csv"}
+_NULLS = {"", "-", "--", "---", "n/a", "na", "n.a", "nan", "none", "null", "nil", "?", "#n/a", "#ref!", "#value!", "undefined", "tbd"}
+_TOTAL = re.compile(r"(grand |sub ?)?totals?:?|sum|balance (b/f|c/f)", re.I)
+LABELS = {"inv_id": "Invoice ID", "retailer": "Retailer", "inv_date": "Invoice date", "inv_due": "Invoice due date", "inv_amount": "Invoice amount",
+          "rcpt_id": "Customer payment ID", "rcpt_date": "Customer payment date", "rcpt_amount": "Customer payment amount",
+          "bill_id": "Bill ID", "supplier": "Supplier", "bill_date": "Bill date", "bill_due": "Bill due date", "bill_amount": "Bill amount",
+          "spay_id": "Supplier payment ID", "spay_date": "Supplier payment date", "spay_amount": "Supplier payment amount",
+          "exp_id": "Expense ID", "exp_cat": "Expense category", "exp_date": "Expense date", "exp_amount": "Expense amount",
+          "id": "ID (generic)", "party": "Party (generic)", "date": "Date (generic)", "due": "Due date (generic)", "amount": "Amount (generic)",
+          "ref": "Reference to invoice/bill", "cat": "Category (generic)"}
+SPEC = {"sales": dict(id=("inv_id", "id"), party=("retailer", "party"), date=("inv_date", "date"), due=("inv_due", "due"), amount=("inv_amount", "amount")),
+        "cust_pay": dict(id=("rcpt_id", "id"), ref=("ref", "inv_id"), party=("retailer", "party"), date=("rcpt_date", "date"), amount=("rcpt_amount", "amount")),
+        "bills": dict(id=("bill_id", "id"), party=("supplier", "party"), date=("bill_date", "date"), due=("bill_due", "due"), amount=("bill_amount", "amount")),
+        "sup_pay": dict(id=("spay_id", "id"), ref=("ref", "bill_id"), party=("supplier", "party"), date=("spay_date", "date"), amount=("spay_amount", "amount")),
+        "expenses": dict(id=("exp_id", "id"), cat=("exp_cat", "cat"), date=("exp_date", "date"), amount=("exp_amount", "amount"))}
+_GENERIC = {"id", "party", "date", "amount"}
+_TYPE_NAMES = {"type", "doc_type", "document_type", "entry_type", "transaction_type", "txn_type", "record_type", "voucher_type", "trans_type", "kind"}
+_REF_NAMES = {"ref", "ref_id", "ref_no", "reference", "reference_no", "reference_id", "invoice_ref", "bill_ref"}
+
+
+def _hnorm(h):
+    return re.sub(r"[^a-z0-9]+", "_", unicodedata.normalize("NFKC", str(h)).lower()).strip("_")
+
+
+def _txt(v):
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return np.nan
+    t = unicodedata.normalize("NFKC", str(v)).replace("\u200b", "").replace("\ufeff", "").replace("\xa0", " ")
+    t = re.sub(r"\s+", " ", t).strip()
+    return np.nan if t.lower() in _NULLS else t
+
+
+def to_amount(series):
+    def f(v):
+        if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
+            return float(v)
+        if pd.isna(v):
+            return np.nan
+        t = str(v).strip()
+        neg = t.startswith("(") and t.endswith(")")
+        t = re.sub(r"(?i)\b(pkr|rs\.?|rupees?|usd|inr)\b|[₨$€£]", "", t).replace(",", "").replace(" ", "")
+        mm = re.search(r"-?\d+(?:\.\d+)?", t)
+        if not mm:
+            return np.nan
+        x = float(mm.group())
+        return -abs(x) if neg else x
+    return series.map(f).astype(float)
+
+
+def to_dates(series):
+    s = series.copy()
+    plain = s.map(lambda v: v if isinstance(v, (int, float, str, np.integer, np.floating)) and not isinstance(v, bool) else np.nan)
+    num = pd.to_numeric(plain, errors="coerce")
+    out = pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
+    ser = num.between(20000, 60000)                                   # Excel serial numbers
+    out[ser] = pd.Timestamp("1899-12-30") + pd.to_timedelta(num[ser], unit="D")
+    rest = ~ser & s.notna()
+    if rest.any():
+        txt, best = s[rest].astype(str), None
+        for dfirst in (True, False):                                  # pick the day/month order that reads more rows
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                p = pd.to_datetime(txt, errors="coerce", dayfirst=dfirst)
+            if best is None or p.notna().sum() > best.notna().sum():
+                best = p
+        out[rest] = best
+    out = out.dt.normalize()
+    out[out.notna() & ((out.dt.year < 2000) | (out.dt.year > date.today().year + 2))] = pd.NaT
+    return out
+
+
+def clean_id(series):
+    def f(v):
+        if pd.isna(v):
+            return np.nan
+        t = re.sub(r"\s+", "", re.sub(r"\.0+$", "", str(v).strip().upper()))
+        return t or np.nan
+    return series.map(f)
+
+
+def canon_map(series, log=None, label=""):
+    """Merges spelling variants (case, spaces, punctuation, tiny typos) into one clean name."""
+    s = series.dropna().astype(str)
+    if s.empty:
+        return {}
+    key = lambda t: re.sub(r"\s+", " ", re.sub(r"\b(ltd|limited|pvt|private|co|company|the)\b", "",
+                                                re.sub(r"[^a-z0-9]+", " ", t.lower().replace("&", " and ")))).strip() or t.lower()
+    keys = s.map(key)
+    canon, kmap = [], {}
+    for k in keys.value_counts().index:
+        hit = next((c for c in canon if difflib.SequenceMatcher(None, k, c).ratio() >= 0.93), None)
+        if hit is None:
+            canon.append(k)
+        kmap[k] = hit or k
+    grp = keys.map(kmap)
+    disp = s.groupby(grp).agg(lambda x: x.value_counts().index[0]).map(lambda t: t.title() if (t.isupper() or t.islower()) else t)
+    mp = {o: disp[g] for o, g in zip(s, grp)}
+    changed = sum(1 for o, v in mp.items() if o != v)
+    if log is not None and changed:
+        log.append(("info", f"{label}: {changed} spelling variant(s) merged into {len(set(mp.values()))} clean names"))
+    return mp
+
+
+def apply_map(series, mp):
+    return series.map(lambda v: mp.get(str(v), v) if pd.notna(v) else v)
+
+
+def deep_clean_frame(raw, log):
+    """Generic cleaning: headers, hidden characters, placeholders, empty/repeated-header/total rows, exact duplicates."""
+    df = raw.copy()
+    cols, seen = [], {}
+    for i, c in enumerate(df.columns):
+        n = _hnorm(c) or f"col_{i}"
+        cols.append(n if n not in seen else f"{n}_{seen[n] + 1}")
+        seen[n] = seen.get(n, 0) + 1
+    df.columns = cols
+    n0 = len(df)
+    for c in df.columns:
+        if df[c].dtype == object:
+            df[c] = df[c].map(_txt)
+    df = df.dropna(how="all").dropna(axis=1, how="all")
+    names = set(df.columns)
+    hdr = df.apply(lambda r: sum(isinstance(v, str) and _hnorm(v) in names for v in r.values) >= max(2, len(names) // 3), axis=1)
+    tot = df.apply(lambda r: any(isinstance(v, str) and _TOTAL.fullmatch(v) for v in r.values), axis=1)
+    if int(hdr.sum()):
+        log.append(("info", f"{int(hdr.sum())} repeated header row(s) removed"))
+    if int(tot.sum()):
+        log.append(("info", f"{int(tot.sum())} total/sub-total row(s) removed"))
+    df = df[~(hdr | tot)]
+    d = int(df.duplicated().sum())
+    if d:
+        log.append(("info", f"{d} exact duplicate row(s) removed"))
+        df = df.drop_duplicates()
+    if n0 - len(df):
+        log.append(("info", f"Rows kept: {len(df):,} of {n0:,}"))
+    return df.reset_index(drop=True)
+
+
+def deep_clean_table(key, raw):
+    """Strong cleaning for the normal five-file upload (before clean_table validates)."""
+    sch, log = SCHEMAS[key], []
+    df = deep_clean_frame(raw, log)
+    for c in sch["dates"]:
+        if c in df:
+            df[c] = to_dates(df[c])
+    if "amount" in df:
+        df["amount"] = to_amount(df["amount"])
+    for c in sch["cols"]:
+        if c in df and c.endswith("_id"):
+            df[c] = clean_id(df[c])
+    return df, [(lv, f"{sch['label']}: {tx}") for lv, tx in log if lv == "warning"]
+
+
+def classify_col(name):
+    t = set(name.split("_"))
+    if name in _TYPE_NAMES:
+        return "type"
+    if name in _REF_NAMES or t & {"against", "linked", "applied"}:
+        return "ref"
+    ent = ("AP" if t & {"supplier", "vendor", "purchase", "purchases", "procurement", "payable", "payables"} else
+           "EXP" if t & {"expense", "expenses", "exp", "opex", "overhead"} else
+           "AR" if t & {"customer", "retailer", "client", "shop", "sale", "sales", "invoice", "inv", "receipt", "receipts", "receivable",
+                        "collection", "buyer", "dealer", "outlet"} else
+           "AP" if "bill" in t else None)
+    kind = "pay" if t & {"payment", "payments", "paid", "receipt", "receipts", "received", "rcpt", "collection", "payout", "pay", "settlement", "settled"} else "doc"
+    attr = ("due" if "due" in t else "date" if t & {"date", "dated", "on", "day"} else
+            "amount" if t & {"amount", "amt", "total", "value", "price", "cost", "paid", "received", "debit", "credit", "sum", "sales", "sale", "revenue", "purchases", "purchase"} else
+            "id" if t & {"id", "no", "number", "num", "code", "voucher", "vch"} else
+            "name" if t & {"name", "party", "customer", "retailer", "client", "shop", "buyer", "dealer", "outlet", "supplier", "vendor", "company", "store", "account"} else
+            "cat" if t & {"category", "head", "group"} else None)
+    if attr is None:
+        return None
+    if ent is None:
+        return {"id": "id", "name": "party", "date": "date", "due": "due", "amount": "amount", "cat": "cat"}[attr] if kind == "doc" else \
+               {"id": "rcpt_id", "name": "retailer", "date": "rcpt_date", "amount": "rcpt_amount"}.get(attr)
+    if ent == "EXP":
+        return {"id": "exp_id", "date": "exp_date", "amount": "exp_amount", "cat": "exp_cat", "name": "exp_cat"}.get(attr)
+    pre = {"AR": ("inv", "rcpt", "retailer"), "AP": ("bill", "spay", "supplier")}[ent]
+    if attr == "name":
+        return pre[2]
+    return {"due": f"{pre[0]}_due"}.get(attr) if attr == "due" else f"{pre[1] if kind == 'pay' else pre[0]}_{attr}"
+
+
+def classify_type(v):
+    w = set(_hnorm(v).split("_")) if pd.notna(v) else set()
+    if w & {"expense", "expenses", "exp", "opex", "overhead"}:
+        return "expense"
+    sup = bool(w & {"supplier", "vendor", "purchase", "purchases", "payable", "bill", "bills", "ap"})
+    pay = bool(w & {"payment", "payments", "paid", "receipt", "receipts", "received", "collection", "payout", "settlement", "rcpt", "pay"})
+    if pay and (sup or w & {"made", "out", "outgoing", "debit", "dr"}):
+        return "sup_pay"
+    if pay:
+        return "cust_pay"
+    if sup:
+        return "bill"
+    if w & {"sale", "sales", "invoice", "invoices", "inv", "revenue", "ar"}:
+        return "sale"
+    return None
+
+
+def link_payments(pay, docs, log, label):
+    """Every payment must point to a real invoice/bill. Repairs bad references by party + amount, then oldest-first."""
+    pay = pay.copy()
+    kf = lambda x: re.sub(r"[^A-Z0-9]", "", str(x).upper())
+    dmap = {kf(i): i for i in docs["id"]}
+    pay["ref"] = [dmap.get(kf(v)) if pd.notna(v) else None for v in pay["ref"]]
+    ok = pay["ref"].notna()
+    pay.loc[ok, "party"] = pay.loc[ok, "ref"].map(docs.set_index("id")["party"])
+    good, bad = pay[ok], pay[~ok]
+    if bad.empty:
+        return pay
+    paid = good.groupby("ref")["amount"].sum()
+    bal = {i: a - float(paid.get(i, 0.0)) for i, a in zip(docs["id"], docs["amount"])}
+    by = {p: g for p, g in docs.groupby("party")}
+    out, fixed, lost = [], 0, 0.0
+    for r in bad.sort_values("date").itertuples():
+        g = by.get(r.party)
+        if g is None:
+            lost += r.amount
+            continue
+        ids = list(g.assign(_f=g["date"] > r.date).sort_values(["_f", "date"])["id"])
+        amt, parts = float(r.amount), []
+        ex = next((i for i in ids if abs(bal[i] - amt) <= 1.0), None)
+        if ex:
+            parts, bal[ex], amt = [(ex, amt)], bal[ex] - amt, 0.0
+        else:
+            for i in ids:
+                if amt <= 1.0:
+                    break
+                if bal[i] > 1.0:
+                    t = min(bal[i], amt)
+                    parts.append((i, t))
+                    bal[i] -= t
+                    amt -= t
+        lost += max(amt, 0.0) if amt > 1.0 else 0.0
+        fixed += bool(parts)
+        for k, (i, t) in enumerate(parts):
+            out.append(dict(id=r.id if len(parts) == 1 else f"{r.id}-{k + 1}", ref=i, party=r.party, date=r.date, amount=t))
+    log.append(("warning", f"{label}: {len(bad)} payment(s) had a missing/wrong reference; {fixed} re-linked by party + amount / oldest-first; "
+                           f"{lost:,.0f} could not be matched and was removed"))
+    return pd.concat([good, pd.DataFrame(out, columns=pay.columns)], ignore_index=True)
+
+
+def normalize_flat(raw, default_terms=30, dedupe_noid=True):
+    """One denormalised table -> (5 related tables, cleaning log, column mapping, relationship report)."""
+    log = []
+    L = lambda lv, tx: log.append((lv, tx))
+    df = deep_clean_frame(raw, log)
+    fmap, tcol, ignored = {}, None, []
+    for c in df.columns:
+        f = classify_col(c)
+        if f == "type":
+            tcol = tcol or c
+        elif f is None or f in fmap:
+            ignored.append(c)
+        else:
+            fmap[f] = c
+    mapping = pd.DataFrame([(LABELS.get(f, f), c) for f, c in fmap.items()] + ([("Record type", tcol)] if tcol else [])
+                           + [("(not used)", c) for c in ignored], columns=["Detected as", "Your column"])
+
+    def pick(d, cands, wide):
+        for f in cands:
+            if (wide and f in _GENERIC) or f not in fmap:
+                continue
+            return d[fmap[f]]
+        return pd.Series(np.nan, index=d.index, dtype=object)
+    extract = lambda d, spec, wide: pd.DataFrame({k: pick(d, v, wide) for k, v in spec.items()}, index=d.index)
+
+    typed = tcol is not None
+    if typed:
+        kind = df[tcol].map(classify_type)
+        if int(kind.isna().sum()):
+            L("warning", f"{int(kind.isna().sum())} row(s) removed: record type not recognised")
+        parts = {"sales": "sale", "cust_pay": "cust_pay", "bills": "bill", "sup_pay": "sup_pay", "expenses": "expense"}
+        raws = {k: extract(df[kind == v], SPEC[k], False) for k, v in parts.items()}
+        L("info", "Layout detected: one ledger with a record-type column")
+    else:
+        raws = {k: extract(df, {**SPEC[k], "due": ("bill_due",)} if k == "bills" else SPEC[k], True) for k in SPEC}
+        L("info", "Layout detected: wide table (invoice, payment, supplier and expense columns side by side)")
+
+    T, present = {}, {}
+    for k, d in raws.items():                                          # type conversion
+        d = d.copy()
+        present[k] = d["amount"].notna()
+        d["amount"], d["date"] = to_amount(d["amount"]), to_dates(d["date"])
+        if "due" in d:
+            d["due"] = to_dates(d["due"])
+        for c in ("id", "ref"):
+            if c in d:
+                d[c] = clean_id(d[c])
+        for c in ("party", "cat"):
+            if c in d:
+                d[c] = d[c].map(_txt)
+        T[k] = d
+    for names, label in ((("sales", "cust_pay"), "Retailers"), (("bills", "sup_pay"), "Suppliers")):
+        mp = canon_map(pd.concat([T[n]["party"] for n in names]), log, label)
+        for n in names:
+            T[n]["party"] = apply_map(T[n]["party"], mp)
+    T["expenses"]["cat"] = apply_map(T["expenses"]["cat"], canon_map(T["expenses"]["cat"], log, "Expense categories"))
+
+    # surrogate keys for documents that have no ID (same invoice repeated on many rows = same key)
+    for k, pre in (("sales", "AUTO-INV-"), ("bills", "AUTO-BILL-")):
+        d = T[k]
+        ok = d["date"].notna() & (d["amount"] > 0)
+        miss = ok & d["id"].isna()
+        if miss.any():
+            g = d[miss].groupby(["party", "date", "due", "amount"], dropna=False).ngroup()
+            d.loc[miss, "id"] = pre + (g + 1).map("{:05d}".format)
+            L("warning", f"{k}: {int(miss.sum())} row(s) had no ID; keys generated automatically ({g.nunique()} distinct documents)")
+    if not typed:                                                      # payments inherit the key of the document on the same row
+        for pk, dk in (("cust_pay", "sales"), ("sup_pay", "bills")):
+            T[pk]["ref"] = T[pk]["ref"].fillna(T[dk]["id"])
+            T[pk]["party"] = T[pk]["party"].fillna(T[dk]["party"])
+
+    for k in T:                                                        # drop unusable rows, report real losses
+        d = T[k]
+        bad_amt = present[k] & (d["amount"].isna() | (d["amount"] <= 0))
+        bad_dt = d["amount"].notna() & (d["amount"] > 0) & d["date"].isna()
+        if int(bad_amt.sum()):
+            L("warning", f"{FILES[k]}: {int(bad_amt.sum())} row(s) removed (amount zero, negative or unreadable)")
+        if int(bad_dt.sum()):
+            L("warning", f"{FILES[k]}: {int(bad_dt.sum())} row(s) removed (date unreadable)")
+        T[k] = d[d["amount"].notna() & (d["amount"] > 0) & d["date"].notna()].copy()
+
+    for k in ("sales", "bills"):                                       # documents: collapse join repeats, fix due dates
+        d = T[k]
+        dup = d.duplicated("id", keep="first")
+        if dup.any():
+            conflict = int((d.groupby("id")["amount"].nunique() > 1).sum())
+            L("info", f"{k}: {int(dup.sum())} repeated document row(s) collapsed")
+            if conflict:
+                L("warning", f"{k}: {conflict} ID(s) appear with different amounts; first occurrence kept")
+        d = d[~dup].copy()
+        nd = int(d["due"].isna().sum())
+        if nd:
+            L("warning", f"{k}: {nd} missing due date(s) set to date + {default_terms} days")
+        d["due"] = d["due"].fillna(d["date"] + pd.Timedelta(days=default_terms))
+        sw = int((d["due"] < d["date"]).sum())
+        if sw:
+            L("warning", f"{k}: {sw} due date(s) earlier than the document date set to the document date")
+        d["due"] = d["due"].where(d["due"] >= d["date"], d["date"])
+        d["party"] = d["party"].fillna("Unknown " + ("retailer" if k == "sales" else "supplier"))
+        T[k] = d
+
+    for k, dk, pre in (("cust_pay", "sales", "AUTO-RCP-"), ("sup_pay", "bills", "AUTO-SPY-")):
+        d = T[k]
+        n = len(d)
+        d = d.drop_duplicates(["id", "ref", "date", "amount"]) if d["id"].notna().any() else d
+        noid = d["id"].isna()
+        if dedupe_noid and noid.any():
+            d = pd.concat([d[~noid], d[noid].drop_duplicates(["ref", "party", "date", "amount"])])
+        if n - len(d):
+            L("info", f"{k}: {n - len(d)} repeated payment row(s) caused by joins collapsed")
+        clash = d["id"].notna() & d.duplicated("id", keep=False) & d.duplicated(["id", "ref", "date", "amount"], keep=False).eq(False)
+        d.loc[clash, "id"] = d.loc[clash, "id"] + "-" + (d[clash].groupby("id").cumcount() + 1).astype(str)
+        d = d.reset_index(drop=True)
+        d.loc[d["id"].isna(), "id"] = [f"{pre}{i + 1:05d}" for i in range(int(d["id"].isna().sum()))]
+        T[k] = link_payments(d, T[dk], log, k) if len(T[dk]) else d.iloc[0:0]
+
+    d = T["expenses"]
+    n = len(d)
+    noid = d["id"].isna()
+    if dedupe_noid and noid.any():
+        d = pd.concat([d[~noid], d[noid].drop_duplicates(["cat", "date", "amount"])])
+        if n - len(d):
+            L("info", f"expenses: {n - len(d)} repeated expense row(s) collapsed")
+    d = d.drop_duplicates("id").reset_index(drop=True) if d["id"].notna().any() else d.reset_index(drop=True)
+    d.loc[d["id"].isna(), "id"] = [f"AUTO-EXP-{i + 1:05d}" for i in range(int(d["id"].isna().sum()))]
+    d["cat"] = d["cat"].fillna("Miscellaneous")
+    T["expenses"] = d
+
+    out = {"sales": T["sales"].rename(columns={"id": "invoice_id", "party": "retailer", "date": "invoice_date", "due": "due_date"})[SCHEMAS["sales"]["cols"]],
+           "cust_pay": T["cust_pay"].rename(columns={"id": "payment_id", "ref": "invoice_id", "party": "retailer", "date": "payment_date"})[SCHEMAS["cust_pay"]["cols"]],
+           "bills": T["bills"].rename(columns={"id": "bill_id", "party": "supplier", "date": "bill_date", "due": "due_date"})[SCHEMAS["bills"]["cols"]],
+           "sup_pay": T["sup_pay"].rename(columns={"id": "payment_id", "ref": "bill_id", "party": "supplier", "date": "payment_date"})[SCHEMAS["sup_pay"]["cols"]],
+           "expenses": T["expenses"].rename(columns={"id": "expense_id", "cat": "category"})[SCHEMAS["expenses"]["cols"]]}
+    for k in ("sales", "bills"):                                       # outlier watch (flag only, never deleted)
+        a = out[k]["amount"]
+        if len(a) > 8:
+            q1, q3 = a.quantile(.25), a.quantile(.75)
+            o = int((a > q3 + 6 * (q3 - q1)).sum())
+            if o:
+                L("warning", f"{FILES[k]}: {o} unusually large amount(s) flagged for review (kept)")
+    for k, d in out.items():
+        L("success", f"{FILES[k]}: {len(d):,} clean rows")
+    return out, log, mapping, relation_report(out)
+
+
+def relation_report(t):
+    rows = []
+
+    def rel(name, parent, pk, child, fk, extra=None):
+        pr, ch = t[parent], t[child]
+        ok = ch[fk].isin(pr[pk]) if len(ch) else pd.Series(dtype=bool)
+        rows.append({"Relationship (parent key -> child key)": name, "Parent rows": len(pr), "Child rows": len(ch),
+                     "Linked %": 100.0 * ok.mean() if len(ok) else 100.0})
+    rel("sales_invoices.invoice_id -> customer_payments.invoice_id", "sales", "invoice_id", "cust_pay", "invoice_id")
+    rel("supplier_bills.bill_id -> supplier_payments.bill_id", "bills", "bill_id", "sup_pay", "bill_id")
+    for ch, pa, key, nm, label in (("cust_pay", "sales", "invoice_id", "retailer", "Retailer name matches invoice"),
+                                   ("sup_pay", "bills", "bill_id", "supplier", "Supplier name matches bill")):
+        m = t[ch].merge(t[pa][[key, nm]], on=key, how="left", suffixes=("", "_p"))
+        rows.append({"Relationship (parent key -> child key)": label, "Parent rows": len(t[pa]), "Child rows": len(m),
+                     "Linked %": 100.0 * (m[nm] == m[nm + "_p"]).mean() if len(m) else 100.0})
+    return pd.DataFrame(rows)
+
+
+@st.cache_data(show_spinner="Cleaning and normalising your combined file...")
+def normalize_cached(raw, default_terms, dedupe_noid):
+    return normalize_flat(raw, default_terms, dedupe_noid)
+
+
+def tables_zip(t):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for k, fn in FILES.items():
+            z.writestr(fn, t[k].to_csv(index=False, date_format="%Y-%m-%d"))
+    return buf.getvalue()
+
+
 st.set_page_config(page_title="CashFlow AI - FMCG Distributor Edition", layout="wide")
 
 pio.templates["cf"] = go.layout.Template(layout=go.Layout(
@@ -1202,7 +1638,7 @@ pio.templates["cf"] = go.layout.Template(layout=go.Layout(
     paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
     xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
     yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
-    colorway=["#0b3d2e", "#b8912f", "#2e7d6b", "#b3261e", "#3d5a80", "#6b8f71"]))
+    colorway=["#5b3df5", "#ffb020", "#12b886", "#ff4d6d", "#3d5a80", "#8a5cff"]))
 pio.templates.default = "cf"
 _plotly_chart = st.plotly_chart
 def _pc(fig, *a, **k):
@@ -1218,88 +1654,135 @@ html { font-size: 14px !important; }
 .stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp button, .stApp input,
 .stApp textarea, .stApp summary, .stApp a, .stApp th, .stApp td, [data-testid="stMarkdownContainer"],
 [data-testid="stMetricValue"], [data-testid="stCaptionContainer"], button[data-baseweb="tab"] p { font-family: Inter, Segoe UI, system-ui, sans-serif !important; }
-.stApp { background: #f5f3ee; }
+.stApp { background: #f6f5ff; }
 .block-container { padding: 1.4rem 2rem 2.5rem 2rem !important; max-width: 1500px; }
 header[data-testid="stHeader"] { background: transparent; height: 2.4rem; }
 div[data-testid="stVerticalBlock"] { gap: 1rem !important; }
 div[data-testid="stHorizontalBlock"] { gap: 1.2rem !important; }
-.stApp p, .stApp li, .stApp label, [data-testid="stMarkdownContainer"] { color: #14231c; font-size: 1rem; line-height: 1.55; }
-.stApp [data-testid="stCaptionContainer"] * { color: #4b5a52 !important; font-size: .92rem !important; }
-.stApp h1 { color: #0b3d2e !important; font-size: 1.6rem !important; font-weight: 800 !important; border-bottom: 3px solid #b8912f;
+.stApp p, .stApp li, .stApp label, [data-testid="stMarkdownContainer"] { color: #14122b; font-size: 1rem; line-height: 1.55; }
+.stApp [data-testid="stCaptionContainer"] * { color: #5d5b7a !important; font-size: .92rem !important; }
+.stApp h1 { color: #5b3df5 !important; font-size: 1.6rem !important; font-weight: 800 !important; border-bottom: 3px solid #ffb020;
             padding: 0 0 .5rem 0 !important; margin: 0 0 .8rem 0 !important; }
-.stApp h2, .stApp h3 { color: #0b3d2e !important; font-size: 1.2rem !important; font-weight: 700 !important; margin: 1rem 0 .4rem 0 !important; }
-section[data-testid="stSidebar"] { background: #0b3d2e; }
+.stApp h2, .stApp h3 { color: #5b3df5 !important; font-size: 1.2rem !important; font-weight: 700 !important; margin: 1rem 0 .4rem 0 !important; }
+section[data-testid="stSidebar"] { background: #5b3df5; }
 section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3,
 section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] p, section[data-testid="stSidebar"] li,
-section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] *, section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] * { color: #f5f3ee !important; }
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] *, section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] * { color: #f6f5ff !important; }
 section[data-testid="stSidebar"] h2 { border: none; }
-section[data-testid="stSidebar"] input { color: #14231c !important; background: #ffffff !important; font-weight: 600; }
-section[data-testid="stSidebar"] hr { border-color: #2c5e4d; }
+section[data-testid="stSidebar"] input { color: #14122b !important; background: #ffffff !important; font-weight: 600; }
+section[data-testid="stSidebar"] hr { border-color: #3b2f8f; }
 section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: 1.2rem 1.3rem !important; }
 section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] { gap: .8rem !important; }
-div[data-baseweb="tab-list"] { gap: 4px; border-bottom: 1px solid #d9d5c9; background: transparent; flex-wrap: wrap; }
+div[data-baseweb="tab-list"] { gap: 4px; border-bottom: 1px solid #e3e0f5; background: transparent; flex-wrap: wrap; }
 button[data-baseweb="tab"] { background: transparent; padding: 9px 18px !important; height: auto; border-radius: 0; }
-.stApp button[data-baseweb="tab"] p { color: #4b5a52 !important; font-weight: 700; font-size: 1rem !important; }
-button[data-baseweb="tab"][aria-selected="true"] { border-bottom: 3px solid #b8912f; }
-.stApp button[data-baseweb="tab"][aria-selected="true"] p { color: #0b3d2e !important; }
+.stApp button[data-baseweb="tab"] p { color: #5d5b7a !important; font-weight: 700; font-size: 1rem !important; }
+button[data-baseweb="tab"][aria-selected="true"] { border-bottom: 3px solid #ffb020; }
+.stApp button[data-baseweb="tab"][aria-selected="true"] p { color: #5b3df5 !important; }
 div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] { display: none; }
 div[data-testid="stTabs"] [data-baseweb="tab-panel"] { padding-top: 1rem !important; }
-div[data-testid="stMetric"] { background: #fff; border: 1px solid #d9d5c9; border-left: 4px solid #0b3d2e; padding: 12px 16px !important; }
-.stApp div[data-testid="stMetric"] * { color: #14231c !important; }
-.stApp div[data-testid="stMetricLabel"] * { color: #4b5a52 !important; font-weight: 700; text-transform: uppercase; font-size: .75rem !important; white-space: normal !important; }
+div[data-testid="stMetric"] { background: #fff; border: 1px solid #e3e0f5; border-left: 4px solid #5b3df5; padding: 12px 16px !important; }
+.stApp div[data-testid="stMetric"] * { color: #14122b !important; }
+.stApp div[data-testid="stMetricLabel"] * { color: #5d5b7a !important; font-weight: 700; text-transform: uppercase; font-size: .75rem !important; white-space: normal !important; }
 .stApp div[data-testid="stMetricValue"], .stApp div[data-testid="stMetricValue"] * { font-size: clamp(1.05rem, 1.4vw, 1.4rem) !important; font-weight: 800;
-    color: #0b3d2e !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
-.stApp div[data-testid="stMetricDelta"] * { font-size: .85rem !important; color: #4b5a52 !important; white-space: normal !important; }
-.stButton > button, .stDownloadButton > button { background: #0b3d2e; border: 1px solid #0b3d2e; border-radius: 3px; padding: .5rem 1.4rem !important; }
+    color: #5b3df5 !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+.stApp div[data-testid="stMetricDelta"] * { font-size: .85rem !important; color: #5d5b7a !important; white-space: normal !important; }
+.stButton > button, .stDownloadButton > button { background: #5b3df5; border: 1px solid #5b3df5; border-radius: 3px; padding: .5rem 1.4rem !important; }
 .stApp .stButton > button p, .stApp .stDownloadButton > button p { color: #ffffff !important; font-weight: 700; font-size: 1rem !important; }
-.stButton > button:hover, .stDownloadButton > button:hover { background: #b8912f; border-color: #b8912f; }
-.stApp .stButton > button:hover p, .stApp .stDownloadButton > button:hover p { color: #14231c !important; }
-.stButton > button:disabled { background: #cfd6d1; border-color: #cfd6d1; }
-section[data-testid="stSidebar"] .stDownloadButton > button { background: #b8912f; border-color: #b8912f; width: 100%; }
-.stApp section[data-testid="stSidebar"] .stDownloadButton > button p { color: #14231c !important; }
-div[data-testid="stAlert"] { border: 1px solid #d9d5c9; border-radius: 3px; padding: 12px 16px !important; }
-div[data-testid="stExpander"] { background: #fff; border: 1px solid #d9d5c9; border-radius: 3px; }
-.stApp div[data-testid="stExpander"] summary * { color: #0b3d2e !important; font-weight: 700; font-size: 1rem !important; }
-div[data-testid="stPlotlyChart"] { background: #fff; border: 1px solid #d9d5c9; padding: 8px; }
-div[data-testid="stFileUploaderDropzone"] { background: #fff; border: 1.5px dashed #0b3d2e; border-radius: 3px; padding: 1rem 1.2rem !important; }
-.stApp div[data-testid="stFileUploaderDropzone"] * { color: #14231c !important; }
-div[data-testid="stChatMessage"] { background: #fff; border: 1px solid #d9d5c9; }
-.hero { background: #fff; border: 1px solid #d9d5c9; border-left: 7px solid #b8912f; padding: 14px 20px; margin: 6px 0 14px 0; color: #14231c; }
-.callout { display: flex; gap: 14px; padding: 14px 18px; margin: 6px 0 14px 0; border: 1px solid #d9d5c9; border-left-width: 7px; background: #fff; color: #14231c; }
-.callout .c-ico { flex: 0 0 34px; height: 34px; border-radius: 50%; background: #14231c; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; }
-.callout .c-title { font-size: 1rem; font-weight: 800; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 3px; color: #14231c; }
-.callout .c-body { font-size: 1rem; line-height: 1.6; color: #14231c; }
-.callout .c-body b { color: #0b3d2e; font-weight: 800; }
-.callout.warn { background: #fbf3d9; border-left-color: #b8912f; } .callout.info { background: #e6f2ee; border-left-color: #2e7d6b; }
-.callout.danger { background: #fbe5e3; border-left-color: #b3261e; } .callout.ok { background: #e3f3e6; border-left-color: #2e7d32; }
-.tbl-wrap { max-height: 380px; overflow: auto; background: #fff; border: 1px solid #d9d5c9; margin: 6px 0 16px 0; }
-.tbl-wrap table { border-collapse: collapse; width: 100%; font-family: Inter, Segoe UI, system-ui, sans-serif; font-size: 1rem; color: #14231c; }
-.tbl-wrap th { position: sticky; top: 0; background: #0b3d2e; color: #fff; text-align: left; padding: 10px 16px; font-weight: 700; white-space: nowrap; z-index: 1; }
-.tbl-wrap td { padding: 8px 16px; border-bottom: 1px solid #e8e4d8; font-variant-numeric: tabular-nums; }
-.tbl-wrap tbody tr:nth-child(even) td { background: #f8f6f0; }
-.tbl-wrap tbody tr:hover td { background: #f1e8c8; }
-.bdg { display: inline-block; padding: 1px 10px; border-radius: 10px; font-weight: 700; border: 1px solid #14231c; white-space: nowrap; }
+.stButton > button:hover, .stDownloadButton > button:hover { background: #ffb020; border-color: #ffb020; }
+.stApp .stButton > button:hover p, .stApp .stDownloadButton > button:hover p { color: #14122b !important; }
+.stButton > button:disabled { background: #d7d4ea; border-color: #d7d4ea; }
+section[data-testid="stSidebar"] .stDownloadButton > button { background: #ffb020; border-color: #ffb020; width: 100%; }
+.stApp section[data-testid="stSidebar"] .stDownloadButton > button p { color: #14122b !important; }
+div[data-testid="stAlert"] { border: 1px solid #e3e0f5; border-radius: 3px; padding: 12px 16px !important; }
+div[data-testid="stExpander"] { background: #fff; border: 1px solid #e3e0f5; border-radius: 3px; }
+.stApp div[data-testid="stExpander"] summary * { color: #5b3df5 !important; font-weight: 700; font-size: 1rem !important; }
+div[data-testid="stPlotlyChart"] { background: #fff; border: 1px solid #e3e0f5; padding: 8px; }
+div[data-testid="stFileUploaderDropzone"] { background: #fff; border: 1.5px dashed #5b3df5; border-radius: 3px; padding: 1rem 1.2rem !important; }
+.stApp div[data-testid="stFileUploaderDropzone"] * { color: #14122b !important; }
+div[data-testid="stChatMessage"] { background: #fff; border: 1px solid #e3e0f5; }
+.hero { background: #fff; border: 1px solid #e3e0f5; border-left: 7px solid #ffb020; padding: 14px 20px; margin: 6px 0 14px 0; color: #14122b; }
+.callout { display: flex; gap: 14px; padding: 14px 18px; margin: 6px 0 14px 0; border: 1px solid #e3e0f5; border-left-width: 7px; background: #fff; color: #14122b; }
+.callout .c-ico { flex: 0 0 34px; height: 34px; border-radius: 50%; background: #14122b; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+.callout .c-title { font-size: 1rem; font-weight: 800; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 3px; color: #14122b; }
+.callout .c-body { font-size: 1rem; line-height: 1.6; color: #14122b; }
+.callout .c-body b { color: #5b3df5; font-weight: 800; }
+.callout.warn { background: #fbf3d9; border-left-color: #ffb020; } .callout.info { background: #ece9ff; border-left-color: #12b886; }
+.callout.danger { background: #fbe5e3; border-left-color: #ff4d6d; } .callout.ok { background: #e3f3e6; border-left-color: #2e7d32; }
+.tbl-wrap { max-height: 380px; overflow: auto; background: #fff; border: 1px solid #e3e0f5; margin: 6px 0 16px 0; }
+.tbl-wrap table { border-collapse: collapse; width: 100%; font-family: Inter, Segoe UI, system-ui, sans-serif; font-size: 1rem; color: #14122b; }
+.tbl-wrap th { position: sticky; top: 0; background: #5b3df5; color: #fff; text-align: left; padding: 10px 16px; font-weight: 700; white-space: nowrap; z-index: 1; }
+.tbl-wrap td { padding: 8px 16px; border-bottom: 1px solid #ece9fa; font-variant-numeric: tabular-nums; }
+.tbl-wrap tbody tr:nth-child(even) td { background: #faf9ff; }
+.tbl-wrap tbody tr:hover td { background: #efeaff; }
+.bdg { display: inline-block; padding: 1px 10px; border-radius: 10px; font-weight: 700; border: 1px solid #14122b; white-space: nowrap; }
 .b-High, .b-Pressure { background: #f6c9c5; } .b-Medium { background: #f3e1a0; } .b-Low, .b-Relief { background: #c9e8cf; } .b-n, .b-Neutral { background: #e4e7e4; }
-::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #9fb3aa; }
+::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #b9b1f2; }
 
 /* ---- modern look: rounded cards, soft shadows, pill tabs, tighter headings ---- */
-.stApp { background: linear-gradient(180deg, #f7f6f1 0%, #eef2ee 100%); }
+.stApp { background: linear-gradient(180deg, #f7f6fc 0%, #eee9ff 100%); }
 .stApp h1 { letter-spacing: -.02em; }
 .stApp h2, .stApp h3 { letter-spacing: -.01em; }
 div[data-testid="stMetric"], div[data-testid="stPlotlyChart"], div[data-testid="stExpander"], div[data-testid="stChatMessage"],
 div[data-testid="stAlert"], .callout, .hero, .tbl-wrap, div[data-testid="stFileUploaderDropzone"] {
-    border-radius: 14px !important; box-shadow: 0 1px 2px rgba(11,61,46,.05), 0 8px 24px rgba(11,61,46,.06); }
-div[data-testid="stMetric"] { border-left-width: 1px !important; border-top: 3px solid #0b3d2e; }
-.stButton > button, .stDownloadButton > button { border-radius: 10px; box-shadow: 0 2px 6px rgba(11,61,46,.2); transition: all .15s ease; }
-div[data-baseweb="tab-list"] { gap: 6px; border-bottom: none; background: #e9ece6; padding: 5px; border-radius: 999px; width: fit-content; max-width: 100%; }
+    border-radius: 14px !important; box-shadow: 0 1px 2px rgba(91,61,245,.05), 0 8px 24px rgba(91,61,245,.06); }
+div[data-testid="stMetric"] { border-left-width: 1px !important; border-top: 3px solid #5b3df5; }
+.stButton > button, .stDownloadButton > button { border-radius: 10px; box-shadow: 0 2px 6px rgba(91,61,245,.2); transition: all .15s ease; }
+div[data-baseweb="tab-list"] { gap: 6px; border-bottom: none; background: #ece9fa; padding: 5px; border-radius: 999px; width: fit-content; max-width: 100%; }
 button[data-baseweb="tab"] { border-radius: 999px !important; padding: 7px 16px !important; }
-button[data-baseweb="tab"][aria-selected="true"] { background: #0b3d2e; border-bottom: none; }
+button[data-baseweb="tab"][aria-selected="true"] { background: #5b3df5; border-bottom: none; }
 .stApp button[data-baseweb="tab"][aria-selected="true"] p { color: #ffffff !important; }
 .tbl-wrap th { font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; }
 .tbl-wrap td { font-size: .95rem; }
 .bdg { border-width: 0; padding: 2px 12px; }
 .callout .c-ico { border-radius: 10px; }
 section[data-testid="stSidebar"] input { border-radius: 8px; }
+
+/* ---- GEN-Z SKIN: glass cards, gradients, pills (font sizes unchanged) ---- */
+::selection { background: #c8f560; color: #14122b; }
+.stApp { background: radial-gradient(900px 480px at 6% -8%, #e4ddff 0, transparent 60%), radial-gradient(800px 460px at 100% 0, #ffe0ec 0, transparent 55%),
+         radial-gradient(760px 520px at 55% 112%, #d9f6ea 0, transparent 60%), #f7f6fc !important; }
+.stApp h1 { background: linear-gradient(92deg, #14122b 0%, #5b3df5 55%, #ff4d6d 100%); -webkit-background-clip: text; background-clip: text;
+            -webkit-text-fill-color: transparent; border-bottom: none !important; padding-bottom: .2rem !important; letter-spacing: -.03em; }
+.stApp h2, .stApp h3 { background: linear-gradient(90deg, #14122b, #5b3df5); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+section[data-testid="stSidebar"] { background: linear-gradient(185deg, #14122b 0%, #241b5e 58%, #3b1e7a 100%) !important; border-right: none !important;
+                                   box-shadow: 8px 0 40px rgba(20,18,43,.25); }
+section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3 { -webkit-text-fill-color: #ffffff; background: none; }
+section[data-testid="stSidebar"] input { border-radius: 12px !important; border: 1px solid rgba(255,255,255,.25) !important; }
+div[data-testid="stMetric"], div[data-testid="stPlotlyChart"], div[data-testid="stExpander"], div[data-testid="stChatMessage"],
+div[data-testid="stAlert"], .callout, .hero, .tbl-wrap, div[data-testid="stFileUploaderDropzone"] {
+    background: rgba(255,255,255,.76) !important; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,.95) !important; border-radius: 22px !important;
+    box-shadow: 0 1px 0 rgba(255,255,255,.9) inset, 0 14px 38px rgba(91,61,245,.11) !important; }
+.tbl-wrap { overflow: auto; }
+div[data-testid="stMetric"] { position: relative; border-top: 1px solid rgba(255,255,255,.95) !important; transition: transform .2s ease, box-shadow .2s ease; }
+div[data-testid="stMetric"]::before { content: ""; position: absolute; left: 18px; top: 0; width: 46px; height: 5px; border-radius: 0 0 8px 8px;
+                                      background: linear-gradient(90deg, #5b3df5, #ff4d6d); }
+div[data-testid="stMetric"]:hover { transform: translateY(-3px); box-shadow: 0 18px 44px rgba(91,61,245,.2) !important; }
+.stButton > button, .stDownloadButton > button { background: linear-gradient(95deg, #5b3df5 0%, #8a5cff 55%, #ff4d6d 130%) !important; border: 0 !important;
+    border-radius: 999px !important; box-shadow: 0 10px 24px rgba(91,61,245,.35) !important; transition: transform .15s ease, box-shadow .15s ease; }
+.stButton > button:hover, .stDownloadButton > button:hover { transform: translateY(-2px) scale(1.02); box-shadow: 0 16px 32px rgba(255,77,109,.35) !important; }
+.stApp .stButton > button:hover p, .stApp .stDownloadButton > button:hover p { color: #ffffff !important; }
+.stButton > button:disabled { background: #d7d4ea !important; box-shadow: none !important; }
+.stApp .stButton > button:disabled p { color: #7a7896 !important; }
+section[data-testid="stSidebar"] .stDownloadButton > button { background: #c8f560 !important; box-shadow: 0 10px 24px rgba(200,245,96,.3) !important; }
+.stApp section[data-testid="stSidebar"] .stDownloadButton > button p { color: #14122b !important; }
+div[data-baseweb="tab-list"] { background: rgba(255,255,255,.72) !important; backdrop-filter: blur(12px); box-shadow: 0 10px 30px rgba(91,61,245,.13); border: 1px solid #fff; }
+button[data-baseweb="tab"][aria-selected="true"] { background: linear-gradient(95deg, #5b3df5, #8a5cff) !important; box-shadow: 0 8px 18px rgba(91,61,245,.38); }
+.stApp button[data-baseweb="tab"][aria-selected="true"] p { color: #ffffff !important; }
+.tbl-wrap th { background: linear-gradient(95deg, #14122b, #3b1e7a) !important; }
+.tbl-wrap tbody tr:hover td { background: #efeaff !important; }
+.bdg { border: 0 !important; padding: 2px 12px; }
+.b-High, .b-Pressure { background: #ffd6de !important; color: #9b1030; } .b-Medium { background: #ffe9b8 !important; color: #8a5a00; }
+.b-Low, .b-Relief { background: #c9f5e4 !important; color: #0a6b4c; } .b-n, .b-Neutral { background: #e9e7f6 !important; color: #5d5b7a; }
+.callout { border-left-width: 1px !important; }
+.callout .c-ico { border-radius: 14px; background: linear-gradient(135deg, #5b3df5, #ff4d6d); }
+div[data-testid="stFileUploaderDropzone"] { border: 2px dashed #8a5cff !important; background: rgba(237,233,255,.6) !important; }
+div[role="radiogroup"] { gap: .5rem; }
+div[role="radiogroup"] label { background: rgba(255,255,255,.85); border: 1px solid #e3e0f5; border-radius: 999px; padding: 6px 16px; transition: all .15s ease; }
+div[role="radiogroup"] label:has(input:checked) { background: linear-gradient(95deg, #5b3df5, #8a5cff); border-color: transparent; box-shadow: 0 8px 18px rgba(91,61,245,.3); }
+.stApp div[role="radiogroup"] label:has(input:checked) * { color: #ffffff !important; }
+div[data-testid="stSelectbox"] > div, div[data-testid="stNumberInput"] input { border-radius: 12px !important; }
+::-webkit-scrollbar-thumb { background: linear-gradient(#8a5cff, #ff4d6d); border-radius: 8px; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -1357,22 +1840,67 @@ with holder:
         st.markdown('<div class="hero"><b>1.</b> Upload the five files &nbsp;&rsaquo;&nbsp; <b>2.</b> Press OK '
                     '&nbsp;&rsaquo;&nbsp; <b>3.</b> Your dashboard opens automatically</div>', unsafe_allow_html=True)
     st.subheader("Upload your data")
-    st.write("Upload five CSV or Excel (.xlsx) files. Use column names exactly as shown; dates as YYYY-MM-DD.")
-    for key, sch in SCHEMAS.items():
-        f = st.file_uploader(f"{sch['label']}: {', '.join(sch['cols'])}", type=["csv", "xlsx"], key=f"up_{key}")
+    mode = st.radio("Data source", ["Five separate files", "One combined file (auto-normalize)"], horizontal=True,
+                    key="load_mode", label_visibility="collapsed")
+    if mode == "Five separate files":
+        st.write("Upload five CSV or Excel (.xlsx) files. Use column names exactly as shown; dates as YYYY-MM-DD.")
+        for key, sch in SCHEMAS.items():
+            f = st.file_uploader(f"{sch['label']}: {', '.join(sch['cols'])}", type=["csv", "xlsx"], key=f"up_{key}")
+            if f is not None:
+                try:
+                    raw = pd.read_csv(f) if f.name.lower().endswith(".csv") else pd.read_excel(f)
+                except Exception as e:
+                    msgs.append(("error", f"{sch['label']}: the file could not be read ({e})."))
+                    continue
+                raw, cl = deep_clean_table(key, raw)
+                df, mm = clean_table(key, raw)
+                msgs += cl + mm
+                if df is not None:
+                    data[key] = df
+    else:
+        st.write("Upload ONE table that mixes everything (invoice, payment, supplier and expense columns together, or a ledger with a 'type' column). "
+                 "The app detects the columns, cleans them, splits the data into the five related tables and links them with keys.")
+        c1, c2 = st.columns(2)
+        terms = c1.number_input("Default credit days when a due date is missing", min_value=0, max_value=365, value=30, key="flat_terms")
+        dd = c2.checkbox("Collapse repeated rows caused by joins", value=True, key="flat_dedupe")
+        f = st.file_uploader("Combined file (CSV or Excel)", type=["csv", "xlsx"], key="up_flat")
         if f is not None:
             try:
-                raw = pd.read_csv(f) if f.name.lower().endswith(".csv") else pd.read_excel(f)
+                if f.name.lower().endswith(".csv"):
+                    raw = pd.read_csv(f, dtype=str, keep_default_na=False)
+                else:
+                    xl = pd.ExcelFile(f)
+                    sheet = st.selectbox("Sheet", xl.sheet_names, key="flat_sheet") if len(xl.sheet_names) > 1 else xl.sheet_names[0]
+                    raw = xl.parse(sheet, dtype=object)
             except Exception as e:
-                msgs.append(("error", f"{sch['label']}: the file could not be read ({e})."))
-                continue
-            df, mm = clean_table(key, raw)
-            msgs += mm
-            if df is not None:
-                data[key] = df
+                raw = None
+                msgs.append(("error", f"The combined file could not be read ({e})."))
+            if raw is not None:
+                tables, nlog, mapping, rel = normalize_cached(raw, int(terms), bool(dd))
+                msgs += [(lv, tx) for lv, tx in nlog if lv == "warning"]
+                for key in SCHEMAS:
+                    if len(tables[key]):
+                        df, mm = clean_table(key, tables[key])
+                        msgs += mm
+                        if df is not None:
+                            data[key] = df
+                    else:
+                        msgs.append(("error", f"{SCHEMAS[key]['label']}: no usable rows were found in the combined file."))
+                with st.expander("Detected columns, cleaning report and table relationships", expanded=False):
+                    st.markdown("**Detected columns**")
+                    show(mapping)
+                    st.markdown("**Cleaning report**")
+                    show(pd.DataFrame(nlog, columns=["Level", "What was done"]))
+                    st.markdown("**How the five tables are connected**")
+                    st.caption("Retailers -> Sales invoices (invoice_id) -> Customer payments  |  Suppliers -> Supplier bills (bill_id) -> Supplier payments  |  Operating expenses (category)")
+                    show(rel, dec1=["Linked %"])
+                    pv = st.selectbox("Preview a table", [SCHEMAS[k]["label"] for k in SCHEMAS], key="flat_prev")
+                    show(tables[[k for k in SCHEMAS if SCHEMAS[k]["label"] == pv][0]].head(100), money=["amount"])
+                st.download_button("Download the 5 normalized files (ZIP)", tables_zip(tables), file_name="normalized_tables.zip",
+                                   mime="application/zip", key="dl_norm")
     msgs += cross_checks(data)
     for level, text in msgs:
-        {"error": st.error, "warning": st.warning, "success": st.success}[level](text)
+        {"error": st.error, "warning": st.warning, "success": st.success, "info": st.info}[level](text)
     ready = all(k in data for k in SCHEMAS)
     if not st.session_state["confirmed"]:
         st.button("OK - Build my dashboard", on_click=confirm_upload, disabled=not ready)

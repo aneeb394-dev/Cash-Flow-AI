@@ -736,7 +736,7 @@ def forecast_chart(fc, threshold, title="13-week cash forecast"):
                   line=dict(color="#b45309", dash="dash"))
     fig.add_annotation(xref="paper", yref="y", x=1, y=thr, text="Minimum cash threshold",
                        showarrow=False, xanchor="right", yanchor="bottom", font=dict(color="#b45309", size=15))
-    fig.update_layout(title=title, barmode="relative", height=500, legend=dict(orientation="h", y=-0.2))
+    fig.update_layout(title=title, barmode="relative", height=380, legend=dict(orientation="h", y=-0.2))
     return fig
 
 
@@ -871,6 +871,39 @@ div[data-testid="stMetric"] { min-height: 132px; }
 .tbl-wrap tbody tr:hover td { background: #fde68a; }
 .bdg { display: inline-block; padding: 2px 12px; font-weight: 800; border: 2px solid #0b1220; }
 .b-High { background: #fecaca; } .b-Medium { background: #fde68a; } .b-Low { background: #bbf7d0; } .b-n { background: #e2e8f0; }
+
+/* ---- COMPACT LAYOUT: same font sizes, tighter spacing ---- */
+.block-container { padding: .5rem 1.1rem .8rem 1.1rem !important; max-width: 100% !important; }
+header[data-testid="stHeader"] { height: 1.6rem; min-height: 0; }
+div[data-testid="stVerticalBlock"] { gap: .4rem !important; }
+div[data-testid="stHorizontalBlock"] { gap: .6rem !important; }
+.stApp h1 { padding: .4rem 1rem !important; margin: 0 0 .1rem 0 !important; border-left-width: 10px; box-shadow: 4px 4px 0 rgba(11,18,32,.2); }
+.stApp h2, .stApp h3 { padding-top: 0 !important; padding-bottom: 0 !important; margin: .2rem 0 0 0 !important; }
+div[data-testid="stHeading"] { padding: 0 !important; margin: 0 !important; }
+.stApp [data-testid="stMarkdownContainer"] p { margin: 0 0 .2rem 0; }
+.stApp [data-testid="stCaptionContainer"] { margin: 0; padding: 0; }
+.stApp hr { margin: .4rem 0 !important; }
+div[data-testid="stMetric"] { min-height: 0 !important; padding: 7px 12px !important; border-top-width: 5px; box-shadow: 3px 3px 0 rgba(11,18,32,.25); }
+div[data-baseweb="tab-list"] { padding: 4px; gap: 4px; box-shadow: 3px 3px 0 rgba(11,18,32,.2); }
+button[data-baseweb="tab"] { padding: 6px 16px !important; }
+div[data-testid="stTabs"] [data-baseweb="tab-panel"] { padding-top: .4rem !important; }
+.callout { padding: 8px 14px; margin: 2px 0 6px 0; gap: 12px; box-shadow: 4px 4px 0 #0b1220; border-left-width: 10px !important; }
+.callout .c-ico { flex: 0 0 38px; height: 38px; font-size: 1.4rem; }
+.callout .c-title { margin-bottom: 1px; }
+.callout .c-body { line-height: 1.4; }
+.hero { padding: 8px 14px; margin: 2px 0 6px 0; box-shadow: 4px 4px 0 rgba(11,18,32,.2); }
+.tbl-wrap { max-height: 300px; margin: 2px 0 6px 0; box-shadow: 3px 3px 0 rgba(11,18,32,.18); }
+.tbl-wrap th { padding: 6px 12px; }
+.tbl-wrap td { padding: 4px 12px; }
+.bdg { padding: 0 10px; }
+div[data-testid="stAlert"] { padding: 6px 12px !important; }
+div[data-testid="stPlotlyChart"] { padding: 2px; box-shadow: 3px 3px 0 rgba(11,18,32,.15); }
+div[data-testid="stExpander"] { box-shadow: 3px 3px 0 rgba(11,18,32,.15); }
+div[data-testid="stExpander"] details > div { padding: .3rem .8rem !important; }
+div[data-testid="stFileUploaderDropzone"] { padding: .4rem .8rem !important; }
+.stButton > button, .stDownloadButton > button { padding: .3rem 1.1rem !important; box-shadow: 3px 3px 0 #0b1220; }
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding: .5rem 1rem !important; }
+section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] { gap: .3rem !important; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #0b1220; }
 </style>
@@ -1006,7 +1039,7 @@ RISKCOL = {"High": "#dc2626", "Medium": "#f59e0b", "Low": "#16a34a", "n/a (cash 
 
 
 def style(fig, h=340, title=None):
-    fig.update_layout(height=h, margin=dict(t=50 if title else 16, l=10, r=10, b=10),
+    fig.update_layout(height=h, margin=dict(t=44 if title else 10, l=8, r=8, b=6),
                       title=dict(text=title, font=dict(size=19, color="#0b1220")) if title else None,
                       legend=dict(orientation="h", y=-0.18))
     return fig
@@ -1034,65 +1067,70 @@ with tab_dash:
     k2[3].metric("Typical days to collect", f"{m['port_days']:.0f}")
     k2[4].metric("Weekly sales run-rate", money(m["weekly_sales"]))
 
-    st.plotly_chart(forecast_chart(fc, threshold), key="dash_forecast_chart")
-
-    a1, a2 = st.columns(2)
-    with a1:
-        f1 = go.Figure(go.Bar(x=ageing["Days overdue"].astype(str), y=ageing["Outstanding"], marker_color="#f59e0b"))
-        st.plotly_chart(style(f1, 400, "Receivables ageing (days overdue)"), key="dash_ageing")
-    with a2:
+    g1, g2 = st.columns([2, 1])
+    with g1:
+        st.plotly_chart(forecast_chart(fc, threshold).update_layout(height=330, margin=dict(t=44, l=8, r=8, b=6)),
+                        key="dash_forecast_chart")
+    with g2:
         rk = m["ret_bal"].groupby("Risk")["Outstanding"].sum().reset_index()
-        f2 = go.Figure(go.Pie(labels=rk["Risk"], values=rk["Outstanding"], hole=.55, textinfo="percent", textposition="outside", textfont=dict(size=16, color="#0b1220"),
+        f2 = go.Figure(go.Pie(labels=rk["Risk"], values=rk["Outstanding"], hole=.55, textinfo="percent", textposition="outside",
+                              textfont=dict(size=16, color="#0b1220"),
                               marker=dict(colors=[RISKCOL.get(x, "#64748b") for x in rk["Risk"]])))
-        st.plotly_chart(style(f2, 400, "Outstanding by collection risk"), key="dash_risk")
+        st.plotly_chart(style(f2, 330, "Outstanding by collection risk"), key="dash_risk")
 
-    b1, b2 = st.columns(2)
-    with b1:
-        t8 = m["ret_bal"].head(8).iloc[::-1]
+    h1, h2, h3 = st.columns(3)
+    with h1:
+        f1 = go.Figure(go.Bar(x=ageing["Days overdue"].astype(str), y=ageing["Outstanding"], marker_color="#f59e0b"))
+        st.plotly_chart(style(f1, 300, "Receivables ageing"), key="dash_ageing")
+    with h2:
+        t6 = m["ret_bal"].head(6).iloc[::-1]
         f3 = go.Figure()
-        f3.add_bar(y=t8["Retailer"], x=t8["Outstanding"], orientation="h", name="Outstanding", marker_color="#0f766e")
-        f3.add_bar(y=t8["Retailer"], x=t8["Overdue"], orientation="h", name="Overdue", marker_color="#dc2626")
+        f3.add_bar(y=t6["Retailer"], x=t6["Outstanding"], orientation="h", name="Outstanding", marker_color="#0f766e")
+        f3.add_bar(y=t6["Retailer"], x=t6["Overdue"], orientation="h", name="Overdue", marker_color="#dc2626")
         f3.update_layout(barmode="group")
-        st.plotly_chart(style(f3, 460, "Top retailers: outstanding vs overdue"), key="dash_ret")
-    with b2:
-        s8 = m["sup_bal"].head(8).iloc[::-1]
+        st.plotly_chart(style(f3, 300, "Top retailers"), key="dash_ret")
+    with h3:
+        s6 = m["sup_bal"].head(6).iloc[::-1]
         f4 = go.Figure()
-        f4.add_bar(y=s8["Supplier"], x=s8["Outstanding"], orientation="h", name="Outstanding", marker_color="#0b1220")
-        f4.add_bar(y=s8["Supplier"], x=s8["Overdue"], orientation="h", name="Overdue", marker_color="#f59e0b")
+        f4.add_bar(y=s6["Supplier"], x=s6["Outstanding"], orientation="h", name="Outstanding", marker_color="#0b1220")
+        f4.add_bar(y=s6["Supplier"], x=s6["Overdue"], orientation="h", name="Overdue", marker_color="#f59e0b")
         f4.update_layout(barmode="group")
-        st.plotly_chart(style(f4, 460, "Suppliers: outstanding vs overdue"), key="dash_sup")
+        st.plotly_chart(style(f4, 300, "Suppliers"), key="dash_sup")
 
-    c1, c2 = st.columns(2)
-    with c1:
+    i1, i2 = st.columns(2)
+    with i1:
         net = (fc["Total inflows"] - fc["Total outflows"]).tolist()
         f5 = go.Figure(go.Bar(x=fc["Week"].astype(str), y=net, marker_color=["#16a34a" if v >= 0 else "#dc2626" for v in net]))
         f5.update_xaxes(tickangle=-40)
-        st.plotly_chart(style(f5, 440, "Weekly net cash flow"), key="dash_net")
-    with c2:
+        st.plotly_chart(style(f5, 330, "Weekly net cash flow"), key="dash_net")
+    with i2:
         lo_v = scn["Lowest closing cash"].tolist()
         f6 = go.Figure(go.Bar(y=scn["Scenario"], x=lo_v, orientation="h",
                               marker_color=["#dc2626" if v < threshold else "#0f766e" for v in lo_v]))
         f6.add_vline(x=threshold, line_dash="dash", line_color="#b45309")
         f6.update_layout(yaxis=dict(autorange="reversed"))
-        st.plotly_chart(style(f6, 440, "Lowest cash by scenario (red = below threshold)"), key="dash_scn")
+        st.plotly_chart(style(f6, 330, "Lowest cash by scenario (red = below threshold)"), key="dash_scn")
 
-    st.subheader("Retailers to follow up (largest overdue balances)")
-    top = m["ret_bal"].sort_values("Overdue", ascending=False).head(5)
-    show(top[["Retailer", "Outstanding", "Overdue", "Risk"]], money=["Outstanding", "Overdue"])
-    st.subheader("AI insights")
-    if st.button("Generate AI insights"):
-        key = get_api_key()
-        if not key:
-            st.warning("Add your Groq API key in the sidebar (or in Streamlit secrets) first.")
-        else:
-            with st.spinner("Writing summary..."):
-                st.session_state["insights"] = ask_groq(
-                    SYSTEM_PROMPT + "\n\nCONTEXT:\n" + build_context(ctx),
-                    [{"role": "user", "content": "Write a short summary for the business owner: (1) cash position, (2) the main shortage risk and why, "
-                                                 "(3) which retailers to follow up, (4) supplier payments to watch, (5) the most damaging scenario. Max 180 words."}], key)
-    if st.session_state["insights"]:
-        st.markdown(st.session_state["insights"])
-        st.caption("AI text explains the calculated numbers only. It was generated from the figures at the time of the click.")
+    col_t, col_a = st.columns([3, 2])
+    with col_t:
+        st.subheader("Retailers to follow up (largest overdue balances)")
+        top = m["ret_bal"].sort_values("Overdue", ascending=False).head(5)
+        show(top[["Retailer", "Outstanding", "Overdue", "Risk"]], money=["Outstanding", "Overdue"])
+    with col_a:
+        st.subheader("AI insights")
+        if st.button("Generate AI insights"):
+            key = get_api_key()
+            if not key:
+                st.warning("Add your Groq API key in the sidebar (or in Streamlit secrets) first.")
+            else:
+                with st.spinner("Writing summary..."):
+                    st.session_state["insights"] = ask_groq(
+                        SYSTEM_PROMPT + "\n\nCONTEXT:\n" + build_context(ctx),
+                        [{"role": "user", "content": "Write a short summary for the business owner: (1) cash position, (2) the main shortage risk and why, "
+                                                     "(3) which retailers to follow up, (4) supplier payments to watch, (5) the most damaging scenario. Max 180 words."}], key)
+        if st.session_state["insights"]:
+            st.markdown(st.session_state["insights"])
+            st.caption("AI text explains the calculated numbers only. It was generated from the figures at the time of the click.")
 
 # ---------------------------------------------------------------- RECEIVABLES
 with tab_rec:
@@ -1113,7 +1151,7 @@ with tab_rec:
         show(ageing, money=["Outstanding"])
     with right:
         fig = go.Figure(go.Bar(x=ageing["Days overdue"], y=ageing["Outstanding"], marker_color="#1f3b73"))
-        fig.update_layout(height=380, margin=dict(t=10))
+        fig.update_layout(height=300, margin=dict(t=10, b=10))
         st.plotly_chart(fig, key="rec_ageing_chart")
     st.markdown("**Retailer-wise balances**")
     show(m["ret_bal"], money=["Invoiced", "Paid", "Outstanding", "Overdue"])
@@ -1154,7 +1192,7 @@ with tab_pay:
     wk["Total"] = wk["Open-bill payments"] + wk["New-purchase payments"]
     show(wk, money=["Open-bill payments", "New-purchase payments", "Total"])
     fig = go.Figure(go.Bar(x=wk["Week"], y=wk["Total"], marker_color="#d9534f"))
-    fig.update_layout(height=380, margin=dict(t=10))
+    fig.update_layout(height=300, margin=dict(t=10, b=10))
     st.plotly_chart(fig, key="pay_weekly_chart")
 
 # ---------------------------------------------------------------- FORECAST
@@ -1188,7 +1226,7 @@ with tab_scn:
         fig.add_trace(go.Scatter(x=f["Week"], y=f["Closing cash"], mode="lines+markers", name=name))
     fig.add_shape(type="line", xref="paper", yref="y", x0=0, x1=1, y0=threshold, y1=threshold,
                   line=dict(color="#b45309", dash="dash"))
-    fig.update_layout(title="Closing cash by scenario", height=580, legend=dict(orientation="h", y=-0.35))
+    fig.update_layout(title="Closing cash by scenario", height=440, legend=dict(orientation="h", y=-0.35))
     st.plotly_chart(fig, key="scn_curves_chart")
     if not st.session_state["include_new"]:
         st.info("'Sales collections reduced 15%' has no effect while run-rate new sales are switched off in the sidebar.")

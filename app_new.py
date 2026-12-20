@@ -59,7 +59,7 @@ RUNRATE_WEEKS = 8           # weeks of history used for the weekly sales / purch
 OPEX_WEEKS = 13             # weeks of history used for the weekly operating-expense average
 BUCKETS = ["Not yet due", "1-30 days", "31-60 days", "61-90 days", "90+ days"]
 
-DISCLAIMER = ("Accuracy is measured by back-testing the model on your own history (see the Backtest & ML tab). "
+DISCLAIMER = ("Accuracy is measured by back-testing the model on your own history (see the Forecast tab). "
               "Treat the forecast as a decision-support estimate, not a guarantee.")
 DAILY_NOTE = ("Day-by-day view (first 4 weeks only): the ML weekly totals are spread over the days using your own day-of-week pattern and the real dates of "
               "fixed monthly costs; the 80% range and chance of shortage come from the model's back-test errors. It is an estimate, not exact days.")
@@ -840,6 +840,8 @@ def _due(docs, issue, start, n, cutoff):
 def fit_predict(kind, y, due, n0, h):
     """Learn from weeks < n0, then forecast the next h weeks step by step. Features: last 4 weeks, 4/8-week means, amounts falling due."""
     y = np.asarray(y[:n0], float)
+    if kind not in ("dl", "ridge", "gbm", "rf"):                        # unknown / retired model name: skip safely
+        return None
     if kind == "dl":                                                    # cash this week = learned share of amounts that fell due in the last 6 weeks
         if Ridge is None or n0 < 10:
             return None
@@ -922,6 +924,8 @@ def ml_engine(data, m, opening, threshold):
     if core and core["store"]:
         store, F = core["store"], core["F"]
         nm = {k: n_ for n_, k in ML_KINDS}
+        store = {k: v for k, v in store.items() if k in nm}
+        F = {k: v for k, v in F.items() if k in nm}
         for kind, L in store.items():
             pi, ai, po, ao = (np.concatenate([t[j] for t in L]) for j in (1, 2, 3, 4))
             cand[nm[kind]] = dict(**score(pi, ai, po, ao), pin=F[kind][0], pout=F[kind][1])
@@ -1818,8 +1822,8 @@ def confirm_upload():
 
 
 if st.session_state["confirmed"]:
-    tab_dash, tab_rec, tab_pay, tab_fc, tab_scn, tab_bt, tab_mac, tab_ai, tab_rep, tab_data = st.tabs(
-        ["Dashboard", "Receivables", "Payables", "Forecast", "Scenarios", "Backtest & ML", "Macro & News", "AI Assistant", "Report", "Data"])
+    tab_dash, tab_rec, tab_pay, tab_fc, tab_scn, tab_mac, tab_ai, tab_rep, tab_data = st.tabs(
+        ["Dashboard", "Receivables", "Payables", "Forecast", "Scenarios", "Macro & News", "AI Assistant", "Report", "Data"])
     holder = tab_data
 else:
     holder = st.container()
@@ -1901,7 +1905,7 @@ with holder:
 if not st.session_state["confirmed"]:
     st.stop()
 if not ready:
-    for t in (tab_dash, tab_rec, tab_pay, tab_fc, tab_scn, tab_bt, tab_mac, tab_ai, tab_rep):
+    for t in (tab_dash, tab_rec, tab_pay, tab_fc, tab_scn, tab_mac, tab_ai, tab_rep):
         with t:
             st.info("Please upload all five valid files in the Data tab to see results.")
     st.stop()
@@ -1964,6 +1968,43 @@ def shortage_panel(limit=15):
             st.markdown(f"**Retailer invoices due this week** ({len(r)}, total {money(r['balance'].sum())})")
             show(inv_view(r).head(limit), money=["Invoice amount", "Paid so far", "Balance"])
 
+
+
+def plain_summary():
+    """Easy-words summary of the forecast (no AI, no tokens): what will happen, how sure we are, what to do."""
+    lo_i = int(fc["Closing cash"].idxmin())
+    lo, lw = float(fc.loc[lo_i, "Closing cash"]), fc.loc[lo_i, "Week"]
+    path = ml["path"]
+    pk_i = int(path["Chance"].values.argmax())
+    pk = float(path["Chance"].max())
+    L = []
+    if n_short:
+        L.append(f"<b>Cash may run short.</b> In <b>{n_short}</b> of the next 13 weeks your cash is expected to fall below your minimum of "
+                 f"<b>{money(threshold)}</b>. The lowest point is <b>{money(lo)}</b> in <b>{lw}</b>.")
+    else:
+        L.append(f"<b>Cash looks safe.</b> Your cash is expected to stay above your minimum of <b>{money(threshold)}</b> for all 13 weeks. "
+                 f"The lowest point is <b>{money(lo)}</b> in <b>{lw}</b>.")
+    L.append(f"<b>Chance of a shortage:</b> the highest risk is about <b>{pk:.0f}%</b> in week {pk_i + 1}. "
+             f"The shaded band on the chart shows where cash will most likely land (about 8 times out of 10).")
+    hit = dd[dd["Shortage?"]]
+    if len(hit):
+        L.append(f"<b>First tight day:</b> {hit.iloc[0]['Date']:%a %d %b %Y}.")
+    if ml["acc"] is None:
+        L.append("<b>How sure are we?</b> There is less than 14 weeks of history, so this is only a rough guide.")
+    else:
+        L.append(f"<b>How sure are we?</b> When we tested the forecast on your own past weeks, it was about <b>{ml['acc']:.0f}%</b> close to what really happened.")
+    tips = []
+    rb = m["ret_bal"].sort_values("Overdue", ascending=False)
+    rb = rb[rb["Overdue"] > 0].head(2)
+    if len(rb):
+        tips.append("follow up with " + " and ".join(f"{htmllib.escape(x.Retailer)} ({money(x.Overdue)} overdue)" for x in rb.itertuples()))
+    ob = m["open_bills"]
+    if n_short and len(ob):
+        big = ob.sort_values("balance", ascending=False).iloc[0]
+        tips.append(f"ask {htmllib.escape(str(big['party']))} if the {money(big['balance'])} bill can be paid later")
+    if tips:
+        L.append("<b>What you can do:</b> " + "; ".join(tips) + ".")
+    return "<br><br>".join(L)
 
 # ---------------------------------------------------------------- DASHBOARD
 RISKCOL = {"High": "#dc2626", "Medium": "#f59e0b", "Low": "#16a34a", "n/a (cash only)": "#64748b"}
@@ -2076,6 +2117,19 @@ with tab_pay:
 with tab_fc:
     st.subheader("13-week cash-flow forecast")
     st.caption(f"One forecast engine: {ml['best']}" + ("" if ml["acc"] is None else f" - back-tested accuracy {ml['acc']:.0f}%") + ". Shaded band = 80% range.")
+    callout("info" if not n_short else "warn", "In simple words", plain_summary())
+    if st.button("Explain in even simpler words (AI)", key="fc_explain_btn"):
+        _k = get_api_key()
+        if not _k:
+            st.warning("Add your Groq API key in the sidebar (or in Streamlit secrets) first.")
+        else:
+            with st.spinner("Writing..."):
+                st.session_state["fc_explain"] = ask_groq(
+                    SYSTEM_PROMPT + "\n\nCONTEXT:\n" + build_context(ctx),
+                    [{"role": "user", "content": "Explain the 13-week cash forecast to a shop owner in very simple words: when cash is lowest, "
+                                                 "how likely a shortage is, how reliable the forecast is, and what to do. Max 120 words."}], _k)
+    if st.session_state.get("fc_explain"):
+        st.markdown(st.session_state["fc_explain"])
     callout("warn", "Forecast notice", DISCLAIMER)
     money_cols = [c for c in fc.columns if c not in ("Week", "Week start", "Week end", "Shortage?", "Chance below minimum %")]
     show(fc, money=money_cols, dec1=["Chance below minimum %"])
@@ -2098,6 +2152,24 @@ with tab_fc:
     st.caption(DAILY_NOTE)
     show(dd.drop(columns=["Shortage?"]), money=["Opening cash", "Inflows", "Outflows", "Closing cash", "P10", "P90"], dec1=["Chance %"])
 
+    st.subheader("How reliable is this forecast?")
+    st.markdown("The forecast is made by machine learning. Several models (ridge, gradient boosting, random forest, distributed-lag) are tested on your past weeks "
+                "as if we were standing there, and their answers are combined (models that were more right get more weight). "
+                "The score below is how close the combined forecast was to what really happened.")
+    kk = st.columns(3)
+    kk[0].metric("Forecast engine", ml["best"])
+    kk[1].metric("Back-tested accuracy", "n/a" if ml["acc"] is None else f"{ml['acc']:.0f}%")
+    kk[2].metric("Risk range basis", "Assumed 15% (too little history)" if ml["assumed"] else "Measured from past errors")
+    with st.expander("Technical details: models, weekly chance of shortage, raw back-test", expanded=False):
+        st.markdown("**Models compared**")
+        show(ml["tbl"], dec1=["Accuracy %", "Inflow error %", "Outflow error %"])
+        st.markdown("**Chance of cash closing below the minimum, week by week**")
+        show(ml["path"].rename(columns={"Chance": "Chance below minimum %"}), money=["Net", "Closing", "P10", "P90"], dec1=["Chance below minimum %"])
+        if len(ml["detail"]):
+            st.markdown("**Raw back-test (forecast vs what really happened)**")
+            d = ml["detail"].rename(columns={"pred_in": "Forecast inflow", "act_in": "Actual inflow", "pred_out": "Forecast outflow", "act_out": "Actual outflow"})
+            show(d, money=["Forecast inflow", "Actual inflow", "Forecast outflow", "Actual outflow"])
+
     st.subheader("Shortage early warning")
     if items:
         shortage_panel()
@@ -2119,27 +2191,6 @@ with tab_scn:
                   line=dict(color="#b45309", dash="dash"))
     fig.update_layout(title="Closing cash by scenario", height=440, legend=dict(orientation="h", y=-0.35))
     st.plotly_chart(fig, key="scn_curves_chart")
-
-# ---------------------------------------------------------------- BACKTEST & ML
-with tab_bt:
-    st.subheader("Back-test and ML model")
-    callout("info", "How this works", "ONE forecast, built by machine learning. Several ML models (ridge, gradient boosting, random forest, distributed-lag) are re-trained at past dates "
-            "(as if standing there), forecast the next 4 weeks, and are compared with the cash that really moved. Their predictions are combined into a "
-            "<b>stacked ML ensemble</b> (models with smaller past errors get more weight), and that ensemble produces the forecast you see everywhere. "
-            "Accuracy = 100% minus the average error on weekly inflows and outflows. The individual models are shown below for transparency only; "
-            "they all see the amounts falling due, so big scheduled bills are never ignored.")
-    k = st.columns(3)
-    k[0].metric("Forecast engine", ml["best"])
-    k[1].metric("Back-tested accuracy", "n/a" if ml["acc"] is None else f"{ml['acc']:.0f}%")
-    k[2].metric("Risk range basis", "Assumed 15% (too little history)" if ml["assumed"] else "Measured from past forecast errors")
-    st.subheader("Models compared")
-    show(ml["tbl"], dec1=["Accuracy %", "Inflow error %", "Outflow error %"])
-    st.subheader("Chance of cash closing below the minimum, week by week")
-    show(ml["path"].rename(columns={"Chance": "Chance below minimum %"}), money=["Net", "Closing", "P10", "P90"], dec1=["Chance below minimum %"])
-    if len(ml["detail"]):
-        st.subheader("Raw back-test of the forecast engine (forecast vs what really happened)")
-        d = ml["detail"].rename(columns={"pred_in": "Forecast inflow", "act_in": "Actual inflow", "pred_out": "Forecast outflow", "act_out": "Actual outflow"})
-        show(d, money=["Forecast inflow", "Actual inflow", "Forecast outflow", "Actual outflow"])
 
 # ---------------------------------------------------------------- MACRO & NEWS
 with tab_mac:

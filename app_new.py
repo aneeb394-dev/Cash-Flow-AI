@@ -34,9 +34,10 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 try:
+    from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
     from sklearn.linear_model import Ridge
 except Exception:
-    Ridge = None
+    Ridge = GradientBoostingRegressor = RandomForestRegressor = None
 
 # =====================================================================
 # 1. CONSTANTS & SETTINGS
@@ -56,12 +57,10 @@ RUNRATE_WEEKS = 8           # weeks of history used for the weekly sales / purch
 OPEX_WEEKS = 13             # weeks of history used for the weekly operating-expense average
 BUCKETS = ["Not yet due", "1-30 days", "31-60 days", "61-90 days", "90+ days"]
 
-DISCLAIMER = ("Forecast accuracy has NOT been back-tested. Treat this forecast as a decision-support "
-              "estimate built from your own records, not as a guarantee.")
-DAILY_NOTE = ("Day-by-day view (first 4 weeks only): each open invoice is spread evenly over the retailer's own P25-P75 payment-delay window "
-              "(new retailers use the wide portfolio window); supplier bills fall on their expected date; fixed monthly costs (salary, rent, utilities...) "
-              "fall on their usual day of the month; new sales follow the day-of-week pattern of the last 26 weeks. "
-              "Shaded band = 80% range, bars = chance cash is below the minimum. These are estimates, not exact days.")
+DISCLAIMER = ("Accuracy is measured by back-testing the model on your own history (see the Backtest & ML tab). "
+              "Treat the forecast as a decision-support estimate, not a guarantee.")
+DAILY_NOTE = ("Day-by-day view (first 4 weeks only): the ML weekly totals are spread over the days using your own day-of-week pattern and the real dates of "
+              "fixed monthly costs; the 80% range and chance of shortage come from the model's back-test errors. It is an estimate, not exact days.")
 
 # Required columns for each of the five datasets
 SCHEMAS = {
@@ -87,9 +86,9 @@ SCENARIO_DEFAULT = dict(delay_days=0, mult_existing=1.0, mult_new=1.0, mult_supp
 SCENARIOS = {
     "Base case": {},
     "Retailer payments delayed 7 days": dict(delay_days=7),
-    "Collections reduced 20% (existing receivables)": dict(mult_existing=0.8),
+    "Collections reduced 20%": dict(mult_existing=0.8),
     "Supplier payments +10%": dict(mult_supplier=1.1),
-    "Sales collections reduced 15% (new sales)": dict(mult_new=0.85),
+    "Collections reduced 15%": dict(mult_new=0.85),
     "Operating expenses +10%": dict(mult_opex=1.1),
 }
 
@@ -445,6 +444,13 @@ def run_daily(m, opening, threshold, ml, days=DAILY_DAYS):
             if k + lag_out <= days:
                 out[k + lag_out] += m["weekly_bills"] * m["dow_bills"][wd]
     out += m["opex_days"][:days + 1]                                        # salary / rent / utilities on real dates
+    p = ml["path"]                                                          # rescale each week to the ML totals (shape only comes from patterns)
+    for w in range((days + 6) // 7):
+        a, b = 1 + 7 * w, min(7 * w + 7, days)
+        frac = (b - a + 1) / 7.0
+        for arr, tgt in ((inn, float(p["Inflow"].iloc[w]) * frac), (out, float(p["Outflow"].iloc[w]) * frac)):
+            tot = arr[a:b + 1].sum()
+            arr[a:b + 1] = arr[a:b + 1] * (tgt / tot) if tot > 0 else tgt / (b - a + 1)
     inn[0] = out[0] = 0.0
     net = (inn - out)[1:]
     close = float(opening) + np.cumsum(net)
@@ -459,56 +465,52 @@ def run_daily(m, opening, threshold, ml, days=DAILY_DAYS):
 
 
 def shortage_items(m, fc):
-    """For each shortage week: the supplier bills and retailer invoices expected in that week."""
-    out = {}
+    """For each shortage week: the supplier bills and retailer invoices that fall DUE in that week (overdue items count in week 1)."""
+    out, asof = {}, m["asof"]
+    wk = lambda d: (d["due_date"] - asof).dt.days.clip(lower=0) // 7
     for i in fc.index[fc["Shortage?"]]:
-        b = m["open_bills"][m["open_bills"]["week"] == i].sort_values("balance", ascending=False)
-        r = m["open_inv"][m["open_inv"]["week"] == i].sort_values("balance", ascending=False)
+        b = m["open_bills"][wk(m["open_bills"]) == i].sort_values("balance", ascending=False)
+        r = m["open_inv"][wk(m["open_inv"]) == i].sort_values("balance", ascending=False)
         out[int(i)] = (b, r)
     return out
 
 
-def scenario_table(m, opening, threshold):
+def scenario_table(fc, opening, threshold, opex_share=0.2):
+    """What-if cases applied to the ONE ML forecast (collections scaled/delayed, supplier and expense outflows scaled)."""
     rows, curves = [], {}
+    pin, pout = fc["Total inflows"].to_numpy(float), fc["Total outflows"].to_numpy(float)
     for name, ov in SCENARIOS.items():
-        fc = run_forecast(m, opening, threshold, ov)
-        lo = float(fc["Closing cash"].min())
-        rows.append({"Scenario": name, "Lowest closing cash": lo,
-                     "Week of lowest": fc.loc[fc["Closing cash"].idxmin(), "Week"],
-                     "Weeks below threshold": int(fc["Shortage?"].sum()),
-                     "Closing cash W13": float(fc["Closing cash"].iloc[-1]),
+        sc = {**SCENARIO_DEFAULT, **ov}
+        d = sc["delay_days"] / 7.0
+        i0, fr = int(d), d - int(d)
+        g = lambda a, j: a[j] if 0 <= j < len(a) else 0.0
+        inn = np.array([(1 - fr) * g(pin, w - i0) + fr * g(pin, w - i0 - 1) for w in range(len(pin))]) * sc["mult_existing"] * sc["mult_new"]
+        out = pout * ((1 - opex_share) * sc["mult_supplier"] + opex_share * sc["mult_opex"])
+        close = float(opening) + np.cumsum(inn - out)
+        f = pd.DataFrame({"Week": fc["Week"].values, "Total inflows": inn, "Total outflows": out, "Closing cash": close, "Shortage?": close < threshold})
+        lo = float(close.min())
+        rows.append({"Scenario": name, "Lowest closing cash": lo, "Week of lowest": f.loc[f["Closing cash"].idxmin(), "Week"],
+                     "Weeks below threshold": int(f["Shortage?"].sum()), "Closing cash W13": float(close[-1]),
                      "Largest shortfall": max(0.0, threshold - lo)})
-        curves[name] = fc
+        curves[name] = f
     return pd.DataFrame(rows), curves
 
 
-def assumptions_list(m, opening, threshold, cur):
-    a = [
-        f"Opening cash ({cur} {opening:,.0f}) is the real cash balance on the as-of date ({m['asof']:%d %b %Y}); the forecast covers 13 weeks of 7 days from that date.",
-        "Records dated after the as-of date are ignored. Only payments matched to an invoice/bill are used.",
-        "Existing receivables: each open invoice's remaining balance (after partial payments) is collected on: due date + the retailer's MEDIAN historical delay. "
-        f"Retailers with fewer than {MIN_HISTORY} settled credit invoices use the conservative portfolio 75th-percentile delay ({m['port_p75']:.0f} days) and are flagged 'New - estimate only'.",
-        "If that date has already passed, collection is assumed within "
-        f"{OVERDUE_CATCHUP_DAYS['Low']}/{OVERDUE_CATCHUP_DAYS['Medium']}/{OVERDUE_CATCHUP_DAYS['High']} days of the as-of date for Low/Medium/High-risk retailers.",
-        "Cash sales (due date = invoice date) are excluded from retailer behaviour statistics. Statistics use settled invoices (plus open overdue ones for the late-payment rate), "
-        "so they may understate delays of slow payers.",
-        f"Existing payables: each open bill balance is paid on: due date + the business's own median payment delay ({m['sup_delay']:.0f} days); "
-        f"overdue bills are assumed paid {SUPPLIER_CATCHUP_DAYS} days after the as-of date. Payments are NOT automated.",
-        f"Operating expenses: average weekly amount per category over the last {m['n_opex_weeks']:.0f} weeks = {cur} {m['opex_week']:,.0f} per week for variable costs; "
-        f"monthly fixed costs ({', '.join(m['fixed_cats']) or 'none found'}) are placed on their usual day of the month.",
-    ]
-    if m["include_new"]:
-        a.append(f"Projected NEW sales (run-rate ON): {cur} {m['weekly_sales']:,.0f} per week (average of the last {m['n_sales_weeks']:.0f} weeks); "
-                 f"{m['cash_share']:.0%} are cash sales collected the same week, the rest are collected after the typical days-to-pay ({m['port_days']:.0f} days).")
-        a.append(f"Projected NEW supplier purchases (run-rate ON): {cur} {m['weekly_bills']:,.0f} per week, paid after the typical payment time ({m['sup_days']:.0f} days).")
-    else:
-        a.append("Run-rate OFF: only invoices/bills that already exist are forecast; no new sales or purchases are assumed.")
-    a += ["No double counting: each open invoice/bill is counted once at its remaining balance; projected new sales/purchases start from the as-of date.",
-          "Not included: tax, loans, capital purchases, owner drawings or other items that are not in the uploaded expenses.",
-          f"Minimum cash threshold: {cur} {threshold:,.0f}. Weeks whose closing cash is below it are flagged.",
-          "Scenarios: 'Collections reduced 20%' applies to existing receivables; 'Sales collections reduced 15%' applies to collections of projected new sales (needs run-rate ON); "
-          "'Retailer payments delayed 7 days' shifts both by one week.",
-          DAILY_NOTE, DISCLAIMER]
+def assumptions_list(m, opening, threshold, cur, ml=None):
+    a = [f"Opening cash ({cur} {opening:,.0f}) is the real cash balance on the as-of date ({m['asof']:%d %b %Y}); the forecast covers 13 weeks of 7 days from that date.",
+         "Records dated after the as-of date are ignored. Only payments matched to an invoice/bill are used.",
+         "ONE forecast engine: machine-learning models (ridge regression, gradient boosting, random forest and a stacked ensemble) learn from your weekly cash received "
+         "and paid out, plus the amounts of invoices and bills falling due each week (known from your open documents). Simple averages are kept only as a yardstick.",
+         "Every model is back-tested on past weeks (re-forecast at earlier dates, compared with what really happened). The most accurate one is used" +
+         (f": {ml['best']}" + ("" if ml["acc"] is None else f" ({ml['acc']:.0f}% back-tested accuracy)") + "." if ml else "."),
+         "The 80% range and the chance of a shortage come from that model's own past forecast errors" + (" (assumed 15% because history is short)." if ml and ml["assumed"] else "."),
+         f"Operating costs are part of the learned cash-out pattern (average {cur} {m['opex_week']:,.0f} per week of variable costs; fixed monthly costs are placed on their usual dates in the day-by-day view).",
+         ("New sales and purchases are assumed to continue at their recent weekly pace (run-rate ON)." if m["include_new"] else
+          "Run-rate OFF: invoices and bills not yet issued are not added to the schedule of amounts falling due."),
+         "Not included: tax, loans, capital purchases, owner drawings or other items that are not in the uploaded data.",
+         f"Minimum cash threshold: {cur} {threshold:,.0f}. Weeks whose expected closing cash is below it are flagged.",
+         "Scenarios re-shape the same ML forecast: collections scaled or delayed, supplier and expense outflows scaled.",
+         DAILY_NOTE, DISCLAIMER]
     return a
 
 
@@ -877,43 +879,79 @@ def realised(data, origin, h):
             _wk(data["sup_pay"], "payment_date", origin, h) + _wk(data["expenses"], "date", origin, h))
 
 
-@st.cache_data(show_spinner="Back-testing the forecast on your own history...")
-def backtest_rules(data, asof, h=4, origins=8):
-    """Re-runs the invoice-by-invoice engine at past dates and compares it with what really happened."""
-    rows, first = [], data["sales"]["invoice_date"].min()
-    for k in range(h, h + origins):
-        o = asof - pd.Timedelta(days=7 * k)
-        if (o - first).days < 49:
-            break
-        try:
-            f = run_forecast(prepare(data, o, True), 0.0, 0.0)
-        except Exception:
-            continue
-        ai, ao = realised(data, o, h)
-        for w in range(h):
-            rows.append(dict(Origin=o, Week=w + 1, pred_in=float(f["Total inflows"][w]), act_in=float(ai[w]),
-                             pred_out=float(f["Total outflows"][w]), act_out=float(ao[w])))
-    return pd.DataFrame(rows)
+ML_KINDS = [("Last 4 weeks average", "avg4"), ("Smoothed trend (EWMA)", "ewma"), ("Ridge regression (ML)", "ridge"),
+            ("Gradient boosting (ML)", "gbm"), ("Random forest (ML)", "rf"),
+            ("Distributed-lag regression (ML)", "dl")]
 
 
-def fc_models(hist, h):
-    out = {"Average of last 4 weeks": np.full(h, hist[-4:].mean())}
-    lvl = hist[0]
-    for v in hist[1:]:
-        lvl = 0.35 * v + 0.65 * lvl
-    out["Smoothed trend (EWMA)"] = np.full(h, lvl)
-    if Ridge is not None and len(hist) >= 10:
-        sc, L = max(float(hist.mean()), 1.0), 4
-        X = np.array([hist[i - L:i] for i in range(L, len(hist))]) / sc
-        mdl = Ridge(alpha=1.0).fit(X, hist[L:] / sc)
-        buf, pr = list(hist[-L:]), []
-        for _ in range(h):
-            p = max(float(mdl.predict(np.array([buf[-L:]]) / sc)[0] * sc), 0.0)
-            pr.append(p)
-            buf.append(p)
-        out["Ridge lag model (ML)"] = np.array(pr)
-    out["ML blend (average)"] = np.mean(list(out.values()), axis=0)
-    return out
+def _due(docs, issue, start, n, cutoff):
+    """Amounts falling DUE in each week, counting only documents issued by `cutoff` (what was known at that time)."""
+    return _wk(docs[docs[issue] <= cutoff][["due_date", "amount"]], "due_date", start, n)
+
+
+def fit_predict(kind, y, due, n0, h):
+    """Learn from weeks < n0, then forecast the next h weeks step by step. Features: last 4 weeks, 4/8-week means, amounts falling due."""
+    y = np.asarray(y[:n0], float)
+    if kind == "avg4":
+        return np.full(h, y[-4:].mean())
+    if kind == "ewma":
+        lvl = y[0]
+        for v in y[1:]:
+            lvl = 0.35 * v + 0.65 * lvl
+        return np.full(h, lvl)
+    if kind == "dl":                                                    # cash this week = learned share of amounts that fell due in the last 6 weeks
+        if Ridge is None or n0 < 10:
+            return None
+        sc = max(float(y.mean()), 1.0)
+        d = np.asarray(due, float) / sc
+        X = lambda t: [d[t - j] for j in range(6)]
+        mdl = Ridge(alpha=0.5, positive=True).fit([X(t) for t in range(5, n0)], y[5:n0] / sc)
+        return np.array([max(float(mdl.predict([X(n0 + j)])[0]) * sc, 0.0) for j in range(h)])
+    mdl = {"ridge": lambda: Ridge(alpha=1.0) if Ridge else None,
+           "gbm": lambda: GradientBoostingRegressor(n_estimators=120, max_depth=2, learning_rate=0.06, subsample=0.8, random_state=0) if GradientBoostingRegressor else None,
+           "rf": lambda: RandomForestRegressor(n_estimators=150, min_samples_leaf=2, random_state=0) if RandomForestRegressor else None}[kind]()
+    if mdl is None or n0 < 12:
+        return None
+    sc = max(float(y.mean()), 1.0)
+    yy, d = y / sc, np.asarray(due, float) / sc
+    row = lambda buf, t: list(buf[-1:-5:-1]) + [np.mean(buf[-4:]), np.mean(buf[-8:]), d[t], d[t - 1], d[t - 2], d[t - 3], t / 50.0]
+    mdl.fit([row(list(yy[:t]), t) for t in range(8, n0)], yy[8:n0])
+    buf, out = list(yy), []
+    for j in range(h):
+        p = max(float(mdl.predict([row(buf, n0 + j)])[0]), 0.0)
+        out.append(p * sc)
+        buf.append(p)
+    return np.array(out)
+
+
+@st.cache_data(show_spinner="Training and back-testing the forecasting models on your history...")
+def ml_core(data, asof, W, rr_in, rr_out, L_in, L_out, rr_cash=0.0, h=4, origins=8):
+    first = min(data["cust_pay"]["payment_date"].min(), data["expenses"]["date"].min())
+    n = int((asof - first).days // 7)
+    if n < 14:
+        return None
+    start = asof - pd.Timedelta(days=7 * n)
+    cin = _wk(data["cust_pay"], "payment_date", start, n)
+    cout = _wk(data["sup_pay"], "payment_date", start, n) + _wk(data["expenses"], "date", start, n)
+    store = {k: [] for _, k in ML_KINDS}
+    for k in [k for k in range(h, h + origins) if n - k >= 12]:         # re-forecast at past dates, compare with what really happened
+        cutoff = start + pd.Timedelta(days=7 * (n - k))
+        dar, dap = _due(data["sales"], "invoice_date", start, n, cutoff), _due(data["bills"], "bill_date", start, n, cutoff)
+        for kind in store:
+            pi, po = fit_predict(kind, cin, dar, n - k, h), fit_predict(kind, cout, dap, n - k, h)
+            if pi is not None and po is not None:
+                store[kind].append((cutoff, pi, cin[n - k:n - k + h], po, cout[n - k:n - k + h]))
+    dar, dap = (np.array(_due(data["sales"], "invoice_date", start, n + W, asof), float),
+                np.array(_due(data["bills"], "bill_date", start, n + W, asof), float))
+    dar[n + L_in:] = np.maximum(dar[n + L_in:], rr_in)                    # beyond today's issued documents, new credit invoices keep arriving
+    dar[n:] += rr_cash                                                    # and new cash sales are due the same week
+    dap[n + L_out:] = np.maximum(dap[n + L_out:], rr_out)
+    F = {}
+    for kind in store:
+        pi, po = fit_predict(kind, cin, dar, n, W), fit_predict(kind, cout, dap, n, W)
+        if pi is not None and po is not None:
+            F[kind] = (pi, po)
+    return dict(store={k: v for k, v in store.items() if v and k in F}, F=F, n=n)
 
 
 def score(pi, ai, po, ao):
@@ -925,67 +963,84 @@ def score(pi, ai, po, ao):
                 errs=(pi - po) - (ai - ao), n=len(ai))
 
 
-def ml_engine(data, m, fc, opening, threshold):
-    """Back-tests every candidate model on past weeks, keeps the most accurate, and returns its cash path with a risk band."""
+def ml_engine(data, m, opening, threshold):
+    """THE forecast: back-tests several ML models on your history, keeps the most accurate (or a stacked ensemble), returns weekly cash with a risk band."""
     asof, h, W = m["asof"], 4, HORIZON_WEEKS
-    pin_r, pout_r = fc["Total inflows"].to_numpy(float), fc["Total outflows"].to_numpy(float)
-    cand, rows = {}, pd.DataFrame()
+    cr, bl = data["sales"], data["bills"]
+    credit = cr[cr["due_date"] > cr["invoice_date"]]
+    L_in = max(int(round((credit["due_date"] - credit["invoice_date"]).dt.days.median() / 7)), 1) if len(credit) else 4
+    L_out = max(int(round((bl["due_date"] - bl["bill_date"]).dt.days.median() / 7)), 1) if len(bl) else 4
+    rr_in = m["weekly_sales"] * (1 - m["cash_share"]) if m["include_new"] else 0.0
+    rr_out = m["weekly_bills"] if m["include_new"] else 0.0
+    rr_cash = m["weekly_sales"] * m["cash_share"] if m["include_new"] else 0.0
     try:
-        rows = backtest_rules(data, asof, h)
-        if len(rows):
-            cand["Invoice-by-invoice engine"] = dict(**score(rows.pred_in, rows.act_in, rows.pred_out, rows.act_out), pin=pin_r, pout=pout_r)
-            fi = lambda d: float(np.clip(d.act_in.sum() / d.pred_in.sum(), .5, 1.5)) if d.pred_in.sum() > 0 else 1.0
-            fo = lambda d: float(np.clip(d.act_out.sum() / d.pred_out.sum(), .5, 1.5)) if d.pred_out.sum() > 0 else 1.0
-            if rows["Origin"].nunique() >= 3:          # learned correction, tested leave-one-origin-out (no cheating)
-                parts = []
-                for o in rows["Origin"].unique():
-                    tr, te = rows[rows["Origin"] != o], rows[rows["Origin"] == o]
-                    parts.append(pd.DataFrame(dict(pi=te.pred_in * fi(tr), ai=te.act_in, po=te.pred_out * fo(tr), ao=te.act_out)))
-                p = pd.concat(parts)
-                cand["Engine + learned correction (ML)"] = dict(**score(p.pi, p.ai, p.po, p.ao), pin=pin_r * fi(rows), pout=pout_r * fo(rows))
+        core = ml_core(data, asof, W, float(rr_in), float(rr_out), L_in, L_out, float(rr_cash))
     except Exception:
-        pass
-    try:
-        first = min(data["cust_pay"]["payment_date"].min(), data["expenses"]["date"].min())
-        n = int((asof - first).days // 7)
-        if n >= 14:
-            start = asof - pd.Timedelta(days=7 * n)
-            cin = _wk(data["cust_pay"], "payment_date", start, n)
-            cout = _wk(data["sup_pay"], "payment_date", start, n) + _wk(data["expenses"], "date", start, n)
-            acc = {}
-            for k in range(h, h + 8):
-                if n - k < 8:
-                    break
-                a, b = fc_models(cin[:n - k], h), fc_models(cout[:n - k], h)
-                for nm in a:
-                    acc.setdefault(nm, []).append((a[nm], cin[n - k:n - k + h], b[nm], cout[n - k:n - k + h]))
-            fa, fb = fc_models(cin, W), fc_models(cout, W)
-            for nm, L in acc.items():
-                pi, ai, po, ao = (np.concatenate([t[i] for t in L]) for i in range(4))
-                cand[nm] = dict(**score(pi, ai, po, ao), pin=fa[nm], pout=fb[nm])
-    except Exception:
-        pass
+        core = None
+    cand, det, weights = {}, {}, {}
+    if core and core["store"]:
+        store, F = core["store"], core["F"]
+        nm = {k: n_ for n_, k in ML_KINDS}
+        for kind, L in store.items():
+            pi, ai, po, ao = (np.concatenate([t[j] for t in L]) for j in (1, 2, 3, 4))
+            cand[nm[kind]] = dict(**score(pi, ai, po, ao), pin=F[kind][0], pout=F[kind][1])
+            det[nm[kind]] = L
+        mlk = [k for k in ("dl", "ridge", "gbm", "rf") if k in store]
+        if len(mlk) >= 2:                                               # stacked ensemble: weight ~ 1/error^2, scored leave-one-origin-out
+            no = min(len(store[k]) for k in mlk)
+            err = lambda k, idx: np.mean([np.abs(store[k][i][1] - store[k][i][2]).sum() + np.abs(store[k][i][3] - store[k][i][4]).sum() for i in idx])
+            wts = lambda idx: (lambda e: e / e.sum())(1.0 / (np.array([err(k, idx) for k in mlk]) ** 2 + 1e-9))
+            SP = []
+            for o in range(no):
+                wo = wts([i for i in range(no) if i != o] or [o])
+                SP.append((store[mlk[0]][o][0], sum(wo[j] * store[k][o][1] for j, k in enumerate(mlk)), store[mlk[0]][o][2],
+                           sum(wo[j] * store[k][o][3] for j, k in enumerate(mlk)), store[mlk[0]][o][4]))
+            wf = wts(list(range(no)))
+            weights = {nm[k]: float(w) for k, w in zip(mlk, wf)}
+            pi, ai, po, ao = (np.concatenate([t[j] for t in SP]) for j in (1, 2, 3, 4))
+            cand["Stacked ML ensemble"] = dict(**score(pi, ai, po, ao), pin=sum(w * F[k][0] for w, k in zip(wf, mlk)),
+                                               pout=sum(w * F[k][1] for w, k in zip(wf, mlk)))
+            det["Stacked ML ensemble"] = SP
     cand = {k: v for k, v in cand.items() if not np.isnan(v["acc"])}
+    rows = pd.DataFrame()
     if cand:
         best = max(cand, key=lambda k: cand[k]["acc"])
+        mlc = {k: v for k, v in cand.items() if k not in ("Last 4 weeks average", "Smoothed trend (EWMA)")}
+        if best not in mlc and mlc:                                     # within 3 points: prefer a model that sees amounts falling due (big scheduled bills)
+            b2 = max(mlc, key=lambda k: mlc[k]["acc"])
+            if cand[best]["acc"] - mlc[b2]["acc"] <= 3.0:
+                best = b2
         c = cand[best]
         pin, pout, acc_b = c["pin"], c["pout"], float(c["acc"])
         sd = float(np.std(c["errs"])) if len(c["errs"]) > 2 else 0.0
-    else:
-        best, pin, pout, acc_b, sd = "Invoice-by-invoice engine (not back-tested: too little history)", pin_r, pout_r, None, 0.0
+        rows = pd.DataFrame([dict(Origin=o, Week=w + 1, pred_in=float(pi[w]), act_in=float(ai[w]), pred_out=float(po[w]), act_out=float(ao[w]))
+                             for o, pi, ai, po, ao in det[best] for w in range(h)])
+    else:                                                               # too little history: flat recent average, clearly labelled
+        first = min(data["cust_pay"]["payment_date"].min(), data["expenses"]["date"].min())
+        n = max(int((asof - first).days // 7), 1)
+        st0 = asof - pd.Timedelta(days=7 * n)
+        cin = _wk(data["cust_pay"], "payment_date", st0, n)
+        cout = _wk(data["sup_pay"], "payment_date", st0, n) + _wk(data["expenses"], "date", st0, n)
+        best, acc_b, sd = "Recent average (not back-tested: under 14 weeks of history)", None, 0.0
+        pin, pout = np.full(W, cin[-4:].mean()), np.full(W, cout[-4:].mean())
     assumed = not sd > 0
     if assumed:
         sd = 0.15 * float(np.mean(pin + pout))
     net = pin - pout
-    mean = opening + np.cumsum(net)
+    close = opening + np.cumsum(net)
     sdw = sd * np.sqrt(np.arange(1, W + 1))
     prob = np.array([0.5 * (1 + math.erf(((threshold - mu) / sg) / math.sqrt(2))) if sg > 0 else float(mu < threshold)
-                     for mu, sg in zip(mean, sdw)]) * 100
-    path = pd.DataFrame(dict(Week=fc["Week"].values, Net=net, Closing=mean, P10=mean - 1.28 * sdw, P90=mean + 1.28 * sdw, Chance=prob))
+                     for mu, sg in zip(close, sdw)]) * 100
+    starts = [asof + pd.Timedelta(days=7 * w) for w in range(W)]
+    labels = [f"W{w + 1} ({s0:%d %b})" for w, s0 in enumerate(starts)]
+    path = pd.DataFrame(dict(Week=labels, Inflow=pin, Outflow=pout, Net=net, Closing=close, P10=close - 1.28 * sdw, P90=close + 1.28 * sdw, Chance=prob))
+    fc = pd.DataFrame({"Week": labels, "Week start": starts, "Week end": [s0 + pd.Timedelta(days=6) for s0 in starts],
+                       "Opening cash": close - net, "Total inflows": pin, "Total outflows": pout, "Closing cash": close,
+                       "P10": close - 1.28 * sdw, "P90": close + 1.28 * sdw, "Chance below minimum %": prob, "Shortage?": close < threshold})
     tbl = pd.DataFrame([{"Model": k, "Accuracy %": v["acc"], "Inflow error %": v["ein"], "Outflow error %": v["eout"], "Test weeks": v["n"]}
                         for k, v in cand.items()], columns=["Model", "Accuracy %", "Inflow error %", "Outflow error %", "Test weeks"])
     tbl = tbl.sort_values("Accuracy %", ascending=False).reset_index(drop=True)
-    return dict(best=best, acc=acc_b, path=path, tbl=tbl, assumed=assumed, detail=rows, sd=sd)
+    return dict(best=best, acc=acc_b, path=path, fc=fc, tbl=tbl, assumed=assumed, detail=rows, sd=sd, weights=weights)
 
 
 # ---- Pakistan macro + news signals (free public sources; every source can fail safely)
@@ -1118,7 +1173,6 @@ def dash_html(c):
     f1.add_scatter(x=wk, y=path["P90"], line=dict(width=0), showlegend=False, hoverinfo="skip")
     f1.add_scatter(x=wk, y=path["P10"], line=dict(width=0), fill="tonexty", fillcolor="rgba(91,61,245,.14)", name="80% range")
     f1.add_scatter(x=wk, y=path["Closing"], mode="lines+markers", name="Expected cash", line=dict(color=G, width=3))
-    f1.add_scatter(x=wk, y=fc["Closing cash"], mode="lines", name="Invoice-engine path", line=dict(color=GOLD, width=2, dash="dot"))
     f1.add_hline(y=thr, line_dash="dash", line_color=RED, annotation_text="Minimum cash", annotation_font=dict(size=11, color=RED))
     f1.update_layout(legend=dict(orientation="h", y=1.14, font=dict(size=11)))
     # 2 chance of shortage
@@ -1920,24 +1974,24 @@ try:
     opening, threshold = float(st.session_state["opening_cash"]), float(st.session_state["min_cash"])
     cur, biz = st.session_state["currency"], st.session_state["biz_name"]
     m = prepare(data, st.session_state["asof"], st.session_state["include_new"])
-    fc = run_forecast(m, opening, threshold)
+    ml = ml_engine(data, m, opening, threshold)
+    fc = ml["fc"]
     mc = get_macro()
     stress, cpi_u = macro_stress(mc, float(st.session_state.get("cpi_override", 0.0)))
     infl = (cpi_u or 0.0) / 100 / 4
     SCENARIOS["Live macro stress (CPI, PKR, news)"] = dict(delay_days=int(round(7 * stress)), mult_existing=round(1 - 0.10 * stress, 3),
                                                          mult_supplier=round(1 + infl, 4), mult_opex=round(1 + infl, 4))
-    scn, curves = scenario_table(m, opening, threshold)
-    ml = ml_engine(data, m, fc, opening, threshold)
+    scn, curves = scenario_table(fc, opening, threshold, min(max(m["opex_week"] / max(float(fc["Total outflows"].mean()), 1.0), 0.0), 1.0))
     dd = run_daily(m, opening, threshold, ml)
     extra = (f"[Back-test and ML] Best model: {ml['best']}; back-tested accuracy: {'n/a' if ml['acc'] is None else format(ml['acc'], '.0f') + '%'}. Candidate models:\n"
-             + csv_text(ml["tbl"]) + "[Chance cash closes below minimum threshold, by week]\n"
+             + csv_text(ml["tbl"]) + (f"[Ensemble weights] {ml['weights']}\n" if ml["weights"] else "") + "[Chance cash closes below minimum threshold, by week]\n"
              + csv_text(ml["path"][["Week", "Closing", "P10", "P90", "Chance"]])
              + f"[Macro Pakistan] CPI inflation {cpi_u if cpi_u is not None else 'n/a'}% (World Bank or user override); GDP growth {mc['gdp']}%; "
                f"PKR change vs prior year {mc['dep']}%; USD/PKR {mc['usd']}; news pressure share {mc['neg_share']:.0f}%; macro stress score {stress * 100:.0f}%.\n"
              + "[Recent Pakistan headlines]\n" + "\n".join(f"{x['Source']}: {x['Headline']} ({x['Signal']})" for x in mc["news"][:12]))
     extra += "\n[Daily forecast, next 4 weeks (estimate)]\n" + csv_text(dd[["Date", "Closing cash", "Chance %"]])
     items = shortage_items(m, fc)
-    assumptions = assumptions_list(m, opening, threshold, cur)
+    assumptions = assumptions_list(m, opening, threshold, cur, ml)
     ageing = (m["inv"][m["inv"]["is_open"]].groupby("bucket", observed=False)["balance"].agg(["sum", "count"])
               .reset_index().rename(columns={"bucket": "Days overdue", "sum": "Outstanding", "count": "Invoices"}))
     ctx = dict(m=m, fc=fc, scn=scn, items=items, assumptions=assumptions, ageing=ageing, opening=opening,
@@ -1968,9 +2022,9 @@ def shortage_panel(limit=15):
             c1.metric("Projected closing cash", money(fc.loc[w, "Closing cash"]))
             c2.metric("Minimum threshold", money(threshold))
             c3.metric("Shortfall", money(gap))
-            st.markdown(f"**Supplier bills expected to be paid this week** ({len(b)}, total {money(b['balance'].sum())})")
+            st.markdown(f"**Supplier bills due this week** ({len(b)}, total {money(b['balance'].sum())})")
             show(bill_view(b).head(limit), money=["Bill amount", "Paid so far", "Balance"])
-            st.markdown(f"**Retailer invoices expected to be collected this week** ({len(r)}, total {money(r['balance'].sum())})")
+            st.markdown(f"**Retailer invoices due this week** ({len(r)}, total {money(r['balance'].sum())})")
             show(inv_view(r).head(limit), money=["Invoice amount", "Paid so far", "Balance"])
 
 
@@ -2074,10 +2128,9 @@ with tab_pay:
     st.markdown("**Upcoming due dates**")
     up = m["open_bills"][m["open_bills"]["days_overdue"] == 0].sort_values("due_date")
     show(bill_view(up), money=["Bill amount", "Paid so far", "Balance"])
-    st.markdown("**Weekly expected supplier payments**")
-    wk = fc[["Week", "Open-bill payments", "New-purchase payments"]].copy()
-    wk["Total"] = wk["Open-bill payments"] + wk["New-purchase payments"]
-    show(wk, money=["Open-bill payments", "New-purchase payments", "Total"])
+    st.markdown("**Weekly expected cash going out (suppliers + expenses, from the ML forecast)**")
+    wk = fc[["Week", "Total outflows"]].rename(columns={"Total outflows": "Total"}).copy()
+    show(wk, money=["Total"])
     fig = go.Figure(go.Bar(x=wk["Week"], y=wk["Total"], marker_color="#d9534f"))
     fig.update_layout(height=300, margin=dict(t=10, b=10))
     st.plotly_chart(fig, key="pay_weekly_chart")
@@ -2085,15 +2138,13 @@ with tab_pay:
 # ---------------------------------------------------------------- FORECAST
 with tab_fc:
     st.subheader("13-week cash-flow forecast")
+    st.caption(f"One forecast engine: {ml['best']}" + ("" if ml["acc"] is None else f" - back-tested accuracy {ml['acc']:.0f}%") + ". Shaded band = 80% range.")
     callout("warn", "Forecast notice", DISCLAIMER)
-    money_cols = [c for c in fc.columns if c not in ("Week", "Week start", "Week end", "Shortage?")]
-    show(fc, money=money_cols)
+    money_cols = [c for c in fc.columns if c not in ("Week", "Week start", "Week end", "Shortage?", "Chance below minimum %")]
+    show(fc, money=money_cols, dec1=["Chance below minimum %"])
     ok = bool(np.allclose(fc["Opening cash"] + fc["Total inflows"] - fc["Total outflows"], fc["Closing cash"]))
     st.caption("Check: opening cash + inflows - outflows = closing cash for every week: " + ("passed." if ok else "FAILED."))
     st.plotly_chart(forecast_chart(fc, threshold, path=ml["path"]), key="fc_forecast_chart")
-    beyond = m["open_inv"][m["open_inv"]["week"] >= HORIZON_WEEKS]["balance"].sum()
-    if beyond > 0:
-        st.caption(f"{money(beyond)} of open invoices are expected to be collected after week 13 and are not in the forecast.")
 
     st.subheader(f"Next {DAILY_DAYS // 7} weeks: day by day (estimate)")
     hit = dd[dd["Shortage?"]]
@@ -2131,14 +2182,14 @@ with tab_scn:
                   line=dict(color="#b45309", dash="dash"))
     fig.update_layout(title="Closing cash by scenario", height=440, legend=dict(orientation="h", y=-0.35))
     st.plotly_chart(fig, key="scn_curves_chart")
-    if not st.session_state["include_new"]:
-        st.info("'Sales collections reduced 15%' has no effect while run-rate new sales are switched off in the sidebar.")
 
 # ---------------------------------------------------------------- BACKTEST & ML
 with tab_bt:
     st.subheader("Back-test and ML model")
-    callout("info", "How this works", "The app re-runs each model at past dates (as if it were standing there), compares its forecast with the cash that "
-            "really moved, and keeps the <b>most accurate</b> one for the future. Accuracy = 100% minus the average error on weekly inflows and outflows.")
+    callout("info", "How this works", "ONE forecast, several machine-learning models. Each model is re-trained at past dates (as if it were standing there), forecasts the next 4 weeks, and is "
+            "compared with the cash that really moved. The <b>most accurate</b> model (or the stacked ensemble) produces the forecast you see everywhere. "
+            "Accuracy = 100% minus the average error on weekly inflows and outflows. Plain averages are only a yardstick: if an ML model is within 3 points of the best average, "
+            "the ML model is used because it sees the amounts falling due, so big scheduled bills are never ignored.")
     k = st.columns(3)
     k[0].metric("Best model", ml["best"])
     k[1].metric("Back-tested accuracy", "n/a" if ml["acc"] is None else f"{ml['acc']:.0f}%")
@@ -2148,7 +2199,7 @@ with tab_bt:
     st.subheader("Chance of cash closing below the minimum, week by week")
     show(ml["path"].rename(columns={"Chance": "Chance below minimum %"}), money=["Net", "Closing", "P10", "P90"], dec1=["Chance below minimum %"])
     if len(ml["detail"]):
-        st.subheader("Raw back-test (invoice engine vs what really happened)")
+        st.subheader("Raw back-test of the chosen model (forecast vs what really happened)")
         d = ml["detail"].rename(columns={"pred_in": "Forecast inflow", "act_in": "Actual inflow", "pred_out": "Forecast outflow", "act_out": "Actual outflow"})
         show(d, money=["Forecast inflow", "Actual inflow", "Forecast outflow", "Actual outflow"])
 

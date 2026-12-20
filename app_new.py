@@ -8,11 +8,13 @@ HOW THE FILE IS ORGANISED
   1. Constants & settings          (change the Groq model name here)
   2. Data validation               (clean_table, cross_checks)
   3. Calculation functions         (deterministic: Pandas/NumPy only, NO AI)
-  4. Forecast & scenarios          (13-week cash flow + 4-week daily view)
+  4. Scenarios, daily view, shortages (all built on the ONE ML forecast)
   5. Synthetic sample data
   6. AI helpers (Groq)             (the AI only explains numbers calculated above)
   7. Excel report
   8. Streamlit user interface
+  9. ML forecast engine (stacked ML ensemble), macro signals, dashboard
+ 10. Combined-file normaliser
 """
 import html as htmllib
 import difflib
@@ -361,62 +363,8 @@ def prepare(data, as_of, include_new):
 
 
 # =====================================================================
-# 4. 13-WEEK FORECAST, DAILY VIEW, SHORTAGES, SCENARIOS
+# 4. DAILY VIEW, SHORTAGES, SCENARIOS (all built on the ONE ML forecast)
 # =====================================================================
-def weekly_sum(week, amount):
-    """Adds amounts into 13 weekly buckets (anything outside the horizon is left out)."""
-    arr = np.zeros(HORIZON_WEEKS)
-    week = pd.to_numeric(week, errors="coerce")
-    amount = pd.to_numeric(amount, errors="coerce").fillna(0.0)
-    ok = (week >= 0) & (week < HORIZON_WEEKS)
-    if ok.any():
-        for w, a in amount[ok].groupby(week[ok]).sum().items():
-            arr[int(w)] += float(a)
-    return arr
-
-
-def run_forecast(m, opening, threshold, scn=None):
-    """
-    Weekly: opening cash + inflows - outflows = closing cash.
-    No double counting: every OPEN invoice/bill is counted once (balance after payments);
-    projected new sales/purchases only start from the as-of date.
-    """
-    s = {**SCENARIO_DEFAULT, **(scn or {})}
-    W, asof = HORIZON_WEEKS, m["asof"]
-    oi, ob = m["open_inv"], m["open_bills"]
-
-    inv_week = (oi["expected_date"] + pd.Timedelta(days=s["delay_days"]) - asof).dt.days // 7
-    ex_in = weekly_sum(inv_week, oi["balance"] * s["mult_existing"])           # existing receivables
-    ex_out = weekly_sum(ob["week"], ob["balance"] * s["mult_supplier"])        # existing payables
-
-    new_in, new_out = np.zeros(W), np.zeros(W)
-    if m["include_new"]:                                                        # run-rate (optional)
-        lag_in = int(round(m["port_days"] / 7)) + s["delay_days"] // 7
-        lag_out = int(round(m["sup_days"] / 7))
-        for w in range(W):
-            new_in[w] += m["weekly_sales"] * m["cash_share"]                    # cash sales: same week
-            if w + lag_in < W:
-                new_in[w + lag_in] += m["weekly_sales"] * (1 - m["cash_share"])  # credit sales: after typical days-to-pay
-            if w + lag_out < W:
-                new_out[w + lag_out] += m["weekly_bills"]
-        new_in, new_out = new_in * s["mult_new"], new_out * s["mult_supplier"]
-
-    opex_w = m["opex_days"][:W * 7].reshape(W, 7).sum(axis=1) * s["mult_opex"]   # fixed costs on their real dates
-    rows, cash = [], float(opening)
-    for w in range(W):
-        start = asof + pd.Timedelta(days=7 * w)
-        infl = ex_in[w] + new_in[w]
-        outf = ex_out[w] + new_out[w] + opex_w[w]
-        close = cash + infl - outf
-        rows.append({"Week": f"W{w + 1} ({start:%d %b})", "Week start": start, "Week end": start + pd.Timedelta(days=6),
-                     "Opening cash": cash, "Existing collections": ex_in[w], "New-sales collections": new_in[w],
-                     "Total inflows": infl, "Open-bill payments": ex_out[w], "New-purchase payments": new_out[w],
-                     "Operating expenses": opex_w[w], "Total outflows": outf, "Closing cash": close,
-                     "Shortage?": bool(close < threshold)})
-        cash = close
-    return pd.DataFrame(rows)
-
-
 def run_daily(m, opening, threshold, ml, days=DAILY_DAYS):
     """Day-by-day cash for the next `days` days (estimate) with an 80% range and chance of falling below the minimum."""
     asof = m["asof"]
@@ -499,10 +447,10 @@ def scenario_table(fc, opening, threshold, opex_share=0.2):
 def assumptions_list(m, opening, threshold, cur, ml=None):
     a = [f"Opening cash ({cur} {opening:,.0f}) is the real cash balance on the as-of date ({m['asof']:%d %b %Y}); the forecast covers 13 weeks of 7 days from that date.",
          "Records dated after the as-of date are ignored. Only payments matched to an invoice/bill are used.",
-         "ONE forecast engine: machine-learning models (ridge regression, gradient boosting, random forest and a stacked ensemble) learn from your weekly cash received "
-         "and paid out, plus the amounts of invoices and bills falling due each week (known from your open documents). Simple averages are kept only as a yardstick.",
-         "Every model is back-tested on past weeks (re-forecast at earlier dates, compared with what really happened). The most accurate one is used" +
-         (f": {ml['best']}" + ("" if ml["acc"] is None else f" ({ml['acc']:.0f}% back-tested accuracy)") + "." if ml else "."),
+         "ONE forecast engine: machine-learning models (ridge regression, gradient boosting, random forest and a distributed-lag regression) learn from your weekly cash received "
+         "and paid out, plus the amounts of invoices and bills falling due each week (known from your open documents).",
+         "The forecast is always produced by the stacked ML ensemble (ridge, gradient boosting, random forest, distributed-lag), weighted by back-test error" +
+         (f" ({ml['best']}" + ("" if ml["acc"] is None else f", {ml['acc']:.0f}% back-tested accuracy") + ")." if ml else "."),
          "The 80% range and the chance of a shortage come from that model's own past forecast errors" + (" (assumed 15% because history is short)." if ml and ml["assumed"] else "."),
          f"Operating costs are part of the learned cash-out pattern (average {cur} {m['opex_week']:,.0f} per week of variable costs; fixed monthly costs are placed on their usual dates in the day-by-day view).",
          ("New sales and purchases are assumed to continue at their recent weekly pace (run-rate ON)." if m["include_new"] else
@@ -625,8 +573,8 @@ def load_sample():
     data = make_sample(today)
     m = prepare(data, today, True)
     thr = 1_000_000.0
-    lowest = float(run_forecast(m, 0.0, thr)["Closing cash"].min())    # lowest balance if we started with zero cash
-    opening = 0.4 * thr - lowest                                        # start so the low point ends BELOW the threshold
+    lowest = float(ml_engine(data, m, 0.0, thr)["fc"]["Closing cash"].min())   # lowest balance if we started with zero cash (ML forecast)
+    opening = 0.4 * thr - lowest                                                # start so the low point ends BELOW the threshold
     if opening < 0:
         opening, thr = 0.0, lowest + 500_000.0
     st.session_state.update(sample=data, synthetic=True, asof=today, include_new=True, chat=[], insights="",
@@ -865,7 +813,7 @@ def daily_chart(dd, thr):
 
 
 # =====================================================================
-# 9. BACK-TEST + ML MODELS, MACRO SIGNALS, ALL-IN-ONE DASHBOARD
+# 9. ML FORECAST ENGINE, MACRO SIGNALS, ALL-IN-ONE DASHBOARD
 # =====================================================================
 def _wk(df, col, start, n):
     """Cash per week for n weeks after `start`; week k = (start+7k, start+7k+7]."""
@@ -879,9 +827,9 @@ def realised(data, origin, h):
             _wk(data["sup_pay"], "payment_date", origin, h) + _wk(data["expenses"], "date", origin, h))
 
 
-ML_KINDS = [("Last 4 weeks average", "avg4"), ("Smoothed trend (EWMA)", "ewma"), ("Ridge regression (ML)", "ridge"),
-            ("Gradient boosting (ML)", "gbm"), ("Random forest (ML)", "rf"),
-            ("Distributed-lag regression (ML)", "dl")]
+# ML models only (no plain-average baselines). The final forecast is the stacked ensemble of these.
+ML_KINDS = [("Ridge regression (ML)", "ridge"), ("Gradient boosting (ML)", "gbm"),
+            ("Random forest (ML)", "rf"), ("Distributed-lag regression (ML)", "dl")]
 
 
 def _due(docs, issue, start, n, cutoff):
@@ -892,13 +840,6 @@ def _due(docs, issue, start, n, cutoff):
 def fit_predict(kind, y, due, n0, h):
     """Learn from weeks < n0, then forecast the next h weeks step by step. Features: last 4 weeks, 4/8-week means, amounts falling due."""
     y = np.asarray(y[:n0], float)
-    if kind == "avg4":
-        return np.full(h, y[-4:].mean())
-    if kind == "ewma":
-        lvl = y[0]
-        for v in y[1:]:
-            lvl = 0.35 * v + 0.65 * lvl
-        return np.full(h, lvl)
     if kind == "dl":                                                    # cash this week = learned share of amounts that fell due in the last 6 weeks
         if Ridge is None or n0 < 10:
             return None
@@ -964,7 +905,7 @@ def score(pi, ai, po, ao):
 
 
 def ml_engine(data, m, opening, threshold):
-    """THE forecast: back-tests several ML models on your history, keeps the most accurate (or a stacked ensemble), returns weekly cash with a risk band."""
+    """THE forecast: a stacked ML ensemble (weights ~ 1/back-test error^2). Returns weekly cash with a risk band."""
     asof, h, W = m["asof"], 4, HORIZON_WEEKS
     cr, bl = data["sales"], data["bills"]
     credit = cr[cr["due_date"] > cr["invoice_date"]]
@@ -1004,12 +945,8 @@ def ml_engine(data, m, opening, threshold):
     cand = {k: v for k, v in cand.items() if not np.isnan(v["acc"])}
     rows = pd.DataFrame()
     if cand:
-        best = max(cand, key=lambda k: cand[k]["acc"])
-        mlc = {k: v for k, v in cand.items() if k not in ("Last 4 weeks average", "Smoothed trend (EWMA)")}
-        if best not in mlc and mlc:                                     # within 3 points: prefer a model that sees amounts falling due (big scheduled bills)
-            b2 = max(mlc, key=lambda k: mlc[k]["acc"])
-            if cand[best]["acc"] - mlc[b2]["acc"] <= 3.0:
-                best = b2
+        # ONE engine: the stacked ML ensemble (if only one model could be trained, that one)
+        best = "Stacked ML ensemble" if "Stacked ML ensemble" in cand else max(cand, key=lambda k: cand[k]["acc"])
         c = cand[best]
         pin, pout, acc_b = c["pin"], c["pout"], float(c["acc"])
         sd = float(np.std(c["errs"])) if len(c["errs"]) > 2 else 0.0
@@ -1248,7 +1185,7 @@ def dash_html(c):
         card("Who owes you, by risk", fh(f4, 220), 3, "share of receivables"),
         card("Top retailers", fh(f5, 220), 3),
         card("Suppliers", fh(f6, 220), 3),
-        card("Which model is most accurate?", acc_body, 4, "back-test"),
+        card("How accurate are the ML models?", acc_body, 4, "back-test"),
         card("Weekly net cash flow", fh(f8, 230), 4),
         card("Pakistan economy and news", mac, 4, "live signals")])
     pill = '<span class="pill">not back-tested</span>' if acc is None else f'<span class="pill">{acc:.0f}% back-tested accuracy</span>'
@@ -1983,7 +1920,7 @@ try:
                                                          mult_supplier=round(1 + infl, 4), mult_opex=round(1 + infl, 4))
     scn, curves = scenario_table(fc, opening, threshold, min(max(m["opex_week"] / max(float(fc["Total outflows"].mean()), 1.0), 0.0), 1.0))
     dd = run_daily(m, opening, threshold, ml)
-    extra = (f"[Back-test and ML] Best model: {ml['best']}; back-tested accuracy: {'n/a' if ml['acc'] is None else format(ml['acc'], '.0f') + '%'}. Candidate models:\n"
+    extra = (f"[Back-test and ML] Forecast engine: {ml['best']}; back-tested accuracy: {'n/a' if ml['acc'] is None else format(ml['acc'], '.0f') + '%'}. Models:\n"
              + csv_text(ml["tbl"]) + (f"[Ensemble weights] {ml['weights']}\n" if ml["weights"] else "") + "[Chance cash closes below minimum threshold, by week]\n"
              + csv_text(ml["path"][["Week", "Closing", "P10", "P90", "Chance"]])
              + f"[Macro Pakistan] CPI inflation {cpi_u if cpi_u is not None else 'n/a'}% (World Bank or user override); GDP growth {mc['gdp']}%; "
@@ -2186,12 +2123,13 @@ with tab_scn:
 # ---------------------------------------------------------------- BACKTEST & ML
 with tab_bt:
     st.subheader("Back-test and ML model")
-    callout("info", "How this works", "ONE forecast, several machine-learning models. Each model is re-trained at past dates (as if it were standing there), forecasts the next 4 weeks, and is "
-            "compared with the cash that really moved. The <b>most accurate</b> model (or the stacked ensemble) produces the forecast you see everywhere. "
-            "Accuracy = 100% minus the average error on weekly inflows and outflows. Plain averages are only a yardstick: if an ML model is within 3 points of the best average, "
-            "the ML model is used because it sees the amounts falling due, so big scheduled bills are never ignored.")
+    callout("info", "How this works", "ONE forecast, built by machine learning. Several ML models (ridge, gradient boosting, random forest, distributed-lag) are re-trained at past dates "
+            "(as if standing there), forecast the next 4 weeks, and are compared with the cash that really moved. Their predictions are combined into a "
+            "<b>stacked ML ensemble</b> (models with smaller past errors get more weight), and that ensemble produces the forecast you see everywhere. "
+            "Accuracy = 100% minus the average error on weekly inflows and outflows. The individual models are shown below for transparency only; "
+            "they all see the amounts falling due, so big scheduled bills are never ignored.")
     k = st.columns(3)
-    k[0].metric("Best model", ml["best"])
+    k[0].metric("Forecast engine", ml["best"])
     k[1].metric("Back-tested accuracy", "n/a" if ml["acc"] is None else f"{ml['acc']:.0f}%")
     k[2].metric("Risk range basis", "Assumed 15% (too little history)" if ml["assumed"] else "Measured from past forecast errors")
     st.subheader("Models compared")
@@ -2199,7 +2137,7 @@ with tab_bt:
     st.subheader("Chance of cash closing below the minimum, week by week")
     show(ml["path"].rename(columns={"Chance": "Chance below minimum %"}), money=["Net", "Closing", "P10", "P90"], dec1=["Chance below minimum %"])
     if len(ml["detail"]):
-        st.subheader("Raw back-test of the chosen model (forecast vs what really happened)")
+        st.subheader("Raw back-test of the forecast engine (forecast vs what really happened)")
         d = ml["detail"].rename(columns={"pred_in": "Forecast inflow", "act_in": "Actual inflow", "pred_out": "Forecast outflow", "act_out": "Actual outflow"})
         show(d, money=["Forecast inflow", "Actual inflow", "Forecast outflow", "Actual outflow"])
 

@@ -1,5 +1,5 @@
 """
-CashFlow AI – FMCG Distributor Edition  (hackathon MVP, single file)
+CashFlow AI  (hackathon MVP, single file)
 
 Know when your money will arrive, when your payments are due,
 and when your business may run short of cash.
@@ -1624,7 +1624,7 @@ def tables_zip(t):
     return buf.getvalue()
 
 
-st.set_page_config(page_title="CashFlow AI - FMCG Distributor Edition", layout="wide")
+st.set_page_config(page_title="CashFlow AI", layout="wide")
 
 pio.templates["cf"] = go.layout.Template(layout=go.Layout(
     font=dict(family="Inter, Segoe UI, system-ui, sans-serif", color="#0b1220", size=12),
@@ -1656,7 +1656,7 @@ div[data-testid="stVerticalBlock"] { gap: 1rem !important; }
 div[data-testid="stHorizontalBlock"] { gap: 1.2rem !important; }
 .stApp p, .stApp li, .stApp label, [data-testid="stMarkdownContainer"] { color: #14122b; font-size: 1rem; line-height: 1.55; }
 .stApp [data-testid="stCaptionContainer"] * { color: #5d5b7a !important; font-size: .92rem !important; }
-.stApp h1 { color: #5b3df5 !important; font-size: 1.6rem !important; font-weight: 800 !important; border-bottom: 3px solid #ffb020;
+.stApp h1 { color: #5b3df5 !important; font-size: 2.8rem !important; text-align: center !important; font-weight: 800 !important; border-bottom: 3px solid #ffb020;
             padding: 0 0 .5rem 0 !important; margin: 0 0 .8rem 0 !important; }
 .stApp h2, .stApp h3 { color: #5b3df5 !important; font-size: 1.2rem !important; font-weight: 700 !important; margin: 1rem 0 .4rem 0 !important; }
 section[data-testid="stSidebar"] { background: #5b3df5; }
@@ -1811,8 +1811,9 @@ with st.sidebar:
         st.text_input("Groq API key (fallback)", type="password", key="sidebar_key")
     st.caption("Single-user MVP. " + DISCLAIMER)
 
-st.title("CashFlow AI - FMCG Distributor Edition")
-st.caption("Know when your money will arrive, when your payments are due, and when your business may run short of cash.")
+st.title("CashFlow AI")
+st.markdown("<p style='text-align:center; font-size:1.15rem'>Know when your money will arrive, when your payments are due, "
+            "and when your business may run short of cash.</p>", unsafe_allow_html=True)
 if st.session_state["synthetic"]:
     st.warning("SYNTHETIC DATA: everything shown comes from a fictional demo distributor. "
                "It is NOT real and says nothing about real-world performance.")

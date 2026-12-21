@@ -1263,14 +1263,17 @@ def to_dates(series):
     out[ser] = pd.Timestamp("1899-12-30") + pd.to_timedelta(num[ser], unit="D")
     rest = ~ser & s.notna()
     if rest.any():
-        txt, best = s[rest].astype(str), None
+        txt = s[rest].astype(str).str.strip()
+        iso = txt.str.match(r"\d{4}-\d{1,2}-\d{1,2}")
+        out.loc[txt[iso].index] = pd.to_datetime(txt[iso].str.split(r"[ T]").str[0], format="%Y-%m-%d", errors="coerce")
+        txt, best = txt[~iso], None
         for dfirst in (True, False):                                  # pick the day/month order that reads more rows
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                p = pd.to_datetime(txt, errors="coerce", dayfirst=dfirst)
+                p = pd.to_datetime(txt, errors="coerce", dayfirst=dfirst, format="mixed")
             if best is None or p.notna().sum() > best.notna().sum():
                 best = p
-        out[rest] = best
+        out.loc[txt.index] = best
     out = out.dt.normalize()
     out[out.notna() & ((out.dt.year < 2000) | (out.dt.year > date.today().year + 2))] = pd.NaT
     return out

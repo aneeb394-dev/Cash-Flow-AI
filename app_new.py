@@ -1057,6 +1057,51 @@ def build_report(c):
     return buf.getvalue()
 
 
+def build_pdf_report(c):
+    """Create a compact executive PDF from the same calculated dashboard context."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    m, ml = c["m"], c["ml"]
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=16*mm, leftMargin=16*mm, topMargin=15*mm, bottomMargin=15*mm)
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="CFTitle", parent=styles["Title"], textColor=colors.HexColor("#152746"), fontSize=20, spaceAfter=5))
+    story = [Paragraph("CashFlow AI | Finance Control Centre", styles["CFTitle"]),
+             Paragraph(f"{htmllib.escape(str(c['biz']))} &nbsp; | &nbsp; As of {m['asof']:%d %b %Y} &nbsp; | &nbsp; Currency: {htmllib.escape(str(c['cur']))}", styles["Normal"]), Spacer(1, 8*mm)]
+    summary = [["Executive measure", "Value"], ["Opening cash", f"{c['cur']} {c['opening']:,.0f}"],
+               ["Minimum cash threshold", f"{c['cur']} {c['threshold']:,.0f}"],
+               ["Receivables outstanding", f"{c['cur']} {m['rec']['outstanding']:,.0f}"],
+               ["Receivables overdue", f"{c['cur']} {m['rec']['overdue']:,.0f}"],
+               ["Payables outstanding", f"{c['cur']} {m['pay']['outstanding']:,.0f}"],
+               ["Payables overdue", f"{c['cur']} {m['pay']['overdue']:,.0f}"]]
+    if ml is not None:
+        summary += [["13-week lowest closing cash", f"{c['cur']} {ml['fc']['Closing cash'].min():,.0f}"],
+                    ["Weeks below minimum cash", str(int((ml['fc']['Closing cash'] < c['threshold']).sum())) + " of 13"]]
+    t = Table(summary, colWidths=[95*mm, 75*mm], repeatRows=1)
+    t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#152746")),("TEXTCOLOR",(0,0),(-1,0),colors.white),
+                           ("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("GRID",(0,0),(-1,-1),.4,colors.HexColor("#d8e0ed")),
+                           ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f3f6fb")]),
+                           ("PADDING",(0,0),(-1,-1),7)]))
+    story += [Paragraph("Executive snapshot", styles["Heading2"]), t, Spacer(1, 7*mm)]
+    if ml is not None:
+        story.append(Paragraph("13-week cash forecast", styles["Heading2"]))
+        rows = [["Week", "Inflow", "Outflow", "Closing cash"]]
+        for _, row in ml["fc"].iterrows():
+            rows.append([str(row["Week"]), f"{row.get('Total inflows', row.get('Inflows', 0)):,.0f}",
+                         f"{row.get('Total outflows', row.get('Outflows', 0)):,.0f}", f"{row['Closing cash']:,.0f}"])
+        ft = Table(rows, colWidths=[25*mm, 45*mm, 45*mm, 55*mm], repeatRows=1)
+        ft.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#315fd0")),("TEXTCOLOR",(0,0),(-1,0),colors.white),
+                                ("GRID",(0,0),(-1,-1),.35,colors.HexColor("#d8e0ed")),("FONTSIZE",(0,0),(-1,-1),8),
+                                ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f3f6fb")]),("PADDING",(0,0),(-1,-1),5)]))
+        story += [ft, Spacer(1, 5*mm)]
+    story.append(Paragraph("Decision-support estimate only. Forecast accuracy depends on the quality and history of uploaded records.", styles["Italic"]))
+    doc.build(story)
+    return buf.getvalue()
+
+
 def load_sample():
     today = date.today()
     st.session_state.update(sample=make_sample(today), synthetic=True, confirmed=True, asof=today, chat=[], insights="",
@@ -1930,7 +1975,7 @@ def tables_zip(t):
     return buf.getvalue()
 
 
-st.set_page_config(page_title="CashFlow AI — Cash Flow Dashboard", layout="wide")
+st.set_page_config(page_title="CashFlow AI | Finance Control Centre", layout="wide")
 
 pio.templates["cf"] = go.layout.Template(layout=go.Layout(
     font=dict(family="Inter, Segoe UI, system-ui, sans-serif", color="#082326", size=11),
@@ -2092,7 +2137,7 @@ footer { visibility:hidden; }
 /* Sidebar: distinct workspace rail */
 section[data-testid="stSidebar"] { background:#17233c !important; min-width:258px !important; max-width:258px !important;
   border-right:1px solid #243452 !important; }
-section[data-testid="stSidebar"] > div { padding:1.1rem .9rem !important; }
+section[data-testid="stSidebar"] > div { display:none !important; }
 section[data-testid="stSidebar"] :is(h1,h2,h3,label,p,span,small,div) { color:#e8eefb !important; }
 section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p { color:#b9c5dc !important; font-size:.77rem !important; font-weight:600 !important; }
 section[data-testid="stSidebar"] input, section[data-testid="stSidebar"] [data-baseweb="select"] > div {
@@ -2203,11 +2248,11 @@ html, body, [class*="css"] { font-family:Inter,Segoe UI,system-ui,sans-serif !im
 .block-container { max-width:1600px !important; padding:1.15rem 1.5rem 2.5rem !important; }
 header[data-testid="stHeader"] { background:transparent !important; }
 #MainMenu, footer { visibility:hidden !important; }
-section[data-testid="stSidebar"] { background:linear-gradient(180deg,#101d37 0%,#172949 100%) !important; border-right:1px solid #24385b !important; min-width:260px !important; }
-section[data-testid="stSidebar"] > div { padding:1.1rem .9rem !important; }
-section[data-testid="stSidebar"] :is(h1,h2,h3,p,label,span,small,div) { color:#e8eef9 !important; }
-section[data-testid="stSidebar"] input, section[data-testid="stSidebar"] [data-baseweb="select"] > div { background:#fff !important; color:#1c2942 !important; border-radius:9px !important; }
-section[data-testid="stSidebar"] hr { border-color:#314568 !important; }
+section[data-testid="stSidebar"] { display:none !important; width:0 !important; }
+section[data-testid="stSidebar"] > div { display:none !important; }
+section[data-testid="stSidebar"] :is(h1,h2,h3,p,label,span,small,div) { display:none !important; }
+
+
 .cf-brandbar { background:#fff !important; border:1px solid var(--cf-border) !important; border-left:4px solid var(--cf-blue) !important; border-radius:14px !important; padding:12px 16px !important; box-shadow:0 3px 12px rgba(20,36,66,.04) !important; }
 .cf-wordmark { color:#152746 !important; }
 .cf-tagline { color:#75829a !important; }
@@ -2243,33 +2288,64 @@ div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] 
 .roman-summary { background:linear-gradient(115deg,#fff,#f7f9ff) !important; border:1px solid #dfe7f5 !important; border-left:4px solid #315fd0 !important; border-radius:13px !important; padding:16px 19px !important; color:#34435c !important; line-height:1.85 !important; box-shadow:0 3px 12px rgba(20,36,66,.035) !important; }
 .tbl-wrap { border:1px solid var(--cf-border) !important; border-radius:12px !important; overflow:auto !important; }
 .tbl-wrap th { background:#edf2fa !important; color:#34435c !important; }
-@media(max-width:900px){ .block-container{padding:.8rem .7rem 1.5rem !important;} section[data-testid="stSidebar"]{min-width:220px !important;} div[data-baseweb="tab-list"]{gap:2px !important;} button[data-baseweb="tab"]{padding:7px 9px !important;} }
+@media(max-width:900px){ .block-container{padding:.8rem .7rem 1.5rem !important;} section[data-testid="stSidebar"]{display:none !important;width:0!important;} div[data-baseweb="tab-list"]{gap:2px !important;} button[data-baseweb="tab"]{padding:7px 9px !important;} }
 
 </style>
 """, unsafe_allow_html=True)
 
 for k, v in {"biz_name": "My Distributor", "currency": "PKR", "opening_cash": 0.0, "min_cash": 0.0,
              "asof": date.today(), "include_new": True, "synthetic": False, "sample": None,
-             "chat": [], "insights": "", "confirmed": False, "known_df": empty_known()}.items():
+             "chat": [], "insights": "", "confirmed": False, "known_df": empty_known(), "dark_mode": False}.items():
     st.session_state.setdefault(k, v)
-
-with st.sidebar:
-    st.markdown(f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">{cashflow_logo_svg(28)}<span style="font-weight:700;font-size:0.95rem;color:#ffffff;">Workspace</span></div>', unsafe_allow_html=True)
-    st.text_input("Business name", key="biz_name")
-    st.text_input("Currency", key="currency")
-    st.number_input("Opening cash balance", key="opening_cash", step=100000.0, format="%.0f")
-    st.number_input("Minimum cash threshold", key="min_cash", min_value=0.0, step=100000.0, format="%.0f")
-    st.date_input("As-of date (opening cash is the balance on this date)", key="asof")
-    st.button("Load demo data", on_click=load_sample)
-    st.button("Clear demo data", on_click=clear_sample)
-    st.divider()
-    st.caption("Single-user MVP. " + DISCLAIMER)
 
 render_brand_header()
 st.markdown(
-    """<div class="cf-workspace-context"><div><span class="cf-context-kicker">WORKSPACE</span><strong>Financial Control Centre</strong><span class="cf-context-sub">A clear view of cash, collections and upcoming commitments</span></div><span class="cf-context-chip">●&nbsp; CASHFLOW WORKSPACE</span></div>""",
+    """<div class="cf-workspace-context"><div><span class="cf-context-kicker">CASHFLOW AI / EXECUTIVE WORKSPACE</span><strong>Finance Control Centre</strong><span class="cf-context-sub">A clear view of cash, collections and upcoming commitments</span></div><span class="cf-context-chip">●&nbsp; FINANCIAL CONTROL</span></div>""",
     unsafe_allow_html=True,
 )
+# Workspace controls are intentionally on the page, never in a Streamlit sidebar.
+ctrl_a, ctrl_b, ctrl_c = st.columns([1.15, 1.15, 1.0])
+with ctrl_a:
+    st.session_state["dark_mode"] = st.toggle("Dark theme", value=st.session_state.get("dark_mode", False), key="theme_toggle")
+with ctrl_b:
+    st.caption("Display theme: " + ("Dark" if st.session_state["dark_mode"] else "Light"))
+with ctrl_c:
+    with st.popover("Workspace settings", use_container_width=True):
+        st.text_input("Business name", key="biz_name")
+        st.text_input("Currency", key="currency")
+        st.number_input("Opening cash balance", key="opening_cash", step=100000.0, format="%.0f")
+        st.number_input("Minimum cash threshold", key="min_cash", min_value=0.0, step=100000.0, format="%.0f")
+        st.date_input("As-of date (opening cash is the balance on this date)", key="asof")
+        st.button("Load demo data", on_click=load_sample, use_container_width=True)
+        st.button("Clear demo data", on_click=clear_sample, use_container_width=True)
+        st.caption("Single-user MVP. " + DISCLAIMER)
+
+# Apply the selected theme to the complete application shell and Plotly template.
+if not st.session_state["dark_mode"]:
+    pio.templates.default = "cf"
+if st.session_state["dark_mode"]:
+    pio.templates["cf_dark"] = go.layout.Template(layout=go.Layout(
+        font=dict(family="Inter, Segoe UI, system-ui, sans-serif", color="#e7edf7", size=11),
+        paper_bgcolor="#111c2e", plot_bgcolor="#111c2e",
+        xaxis=dict(gridcolor="#26344d", linecolor="#8291aa", tickfont=dict(color="#c4d0e2")),
+        yaxis=dict(gridcolor="#26344d", linecolor="#8291aa", tickfont=dict(color="#c4d0e2")),
+        colorway=["#65b8ff", "#f2b84b", "#7dd3b0", "#f18b8b", "#a99cff"]))
+    pio.templates.default = "cf_dark"
+    st.markdown("""<style>
+    :root{--cf-canvas:#0b1220;--cf-border:#26344d;--cf-text:#e7edf7;--cf-muted:#a8b5ca;}
+    .stApp{background:#0b1220!important;color:#e7edf7!important;}
+    .stApp h1,.stApp h2,.stApp h3,.stApp p,.stApp label,.stCaption{color:#e7edf7!important;}
+    div[data-testid="stMetric"],div[data-testid="stExpander"],div[data-testid="stPlotlyChart"],div[data-testid="stDataFrame"],div[data-testid="stTable"]{background:#111c2e!important;border-color:#26344d!important;}
+    div[data-testid="stMetricValue"],div[data-testid="stMetricLabel"] p{color:#e7edf7!important;}
+    .cf-brandbar,.cf-workspace-context,.hero,.callout,.roman-summary{background:#111c2e!important;color:#e7edf7!important;border-color:#26344d!important;}
+    .cf-workspace-context strong,.cf-context-sub,.c-title,.c-body{color:#e7edf7!important;}
+    div[data-baseweb="tab-list"]{background:#17243a!important;border-color:#26344d!important;}
+    button[data-baseweb="tab"][aria-selected="true"]{background:#243654!important;}
+    button[data-baseweb="tab"] p{color:#c4d0e2!important;}
+    [data-baseweb="input"] input,[data-baseweb="select"]>div,.stTextArea textarea{background:#111c2e!important;color:#e7edf7!important;}
+    div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]{background:#111c2e!important;border-color:#496184!important;}
+    </style>""", unsafe_allow_html=True)
+
 if st.session_state["synthetic"]:
     st.warning("SYNTHETIC DATA: everything shown comes from a fictional demo distributor. "
                "It is NOT real and says nothing about real-world performance.")
@@ -2277,14 +2353,9 @@ if st.session_state["synthetic"]:
 def confirm_upload():
     st.session_state["confirmed"] = True
 
-if st.session_state["confirmed"]:
-    tab_dash, tab_rec, tab_pay, tab_fc, tab_act, tab_mac, tab_summary, tab_rep, tab_data = st.tabs(
-        ["Dashboard", "Receivables", "Payables", "Forecast", "Action plan", "Macro & News", "Roman Urdu Summary", "Report", "Data"])
-    holder = tab_data
-else:
-    holder = st.container()
+holder = st.container()
 
-# ---------------------------------------------------------------- DATA
+# ---------------------------------------------------------------- DATA (always visible above the horizontal report navigation)
 data, msgs = {}, []
 with holder:
     if not st.session_state["confirmed"]:
@@ -2379,6 +2450,10 @@ with holder:
         if not ready:
             st.caption("The OK button turns on when valid sales invoices and supplier bills are loaded.")
 
+# Horizontal top navigation, rendered only after the upload workspace.
+tab_dash, tab_rec, tab_pay, tab_fc, tab_act, tab_mac, tab_summary, tab_rep = st.tabs(
+    ["Dashboard", "Receivables", "Payables", "13-Week Forecast", "Action Plan", "Macro & News", "Roman Urdu Insights", "Reports & Export"])
+
 if not st.session_state["confirmed"]:
     st.stop()
 if not ready:
@@ -2428,15 +2503,10 @@ except Exception as e:
 if m["ignored"]:
     st.info(f"{m['ignored']} record(s) dated after the as-of date were ignored.")
 if canon["sales"]["date"].max() < asof - pd.Timedelta(days=14):
-    st.info(f"Your latest invoice is dated {canon['sales']['date'].max():%d %b %Y}. If this is not today's data, set the as-of date in the sidebar to match.")
+    st.info(f"Your latest invoice is dated {canon['sales']['date'].max():%d %b %Y}. If this is not today's data, set the as-of date in Workspace settings to match.")
 n_short = 0 if fc is None else int(fc["Shortage?"].sum())
 low_i = 0 if fc is None else int(fc["Closing cash"].idxmin())
 report_bytes = build_report(ctx)
-with st.sidebar:
-    st.divider()
-    st.download_button("Generate report", data=report_bytes, file_name="cashflow_ai_report.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="side_report")
-
 # ---------------------------------------------------------------- DASHBOARD
 with tab_dash:
     if gated:
@@ -2475,11 +2545,39 @@ with tab_rec:
     with right:
         fig = go.Figure(go.Bar(x=ageing["Days overdue"], y=ageing["Outstanding"], marker_color="#0f766e"))
         fig.update_layout(height=270, margin=dict(l=48, r=10, t=10, b=28))
-        st.plotly_chart(fig, use_container_width=True, key="rec_ageing_chart")
-    st.markdown("**Retailer-wise balances**")
-    show(m["ret_bal"], money=["Invoiced", "Paid", "Outstanding", "Overdue"])
-    st.markdown("**Open invoices**")
-    show(inv_view(m["open_inv"].sort_values("due_date")), money=["Invoice amount", "Paid so far", "Balance"])
+        age_event = st.plotly_chart(fig, use_container_width=True, key="rec_ageing_chart",
+                                   on_select="rerun", selection_mode="points")
+        # Clicking an ageing bar drills into the underlying open invoices.
+        try:
+            selected_points = age_event.selection.points
+            if selected_points:
+                point_i = int(selected_points[0].get("point_index", 0))
+                if 0 <= point_i < len(ageing):
+                    chosen_bucket = str(ageing.iloc[point_i]["Days overdue"])
+                    detail = m["open_inv"].copy()
+                    if "bucket" in detail.columns:
+                        detail = detail[detail["bucket"].astype(str) == chosen_bucket]
+                    with st.expander(f"Drill-down: invoices in {chosen_bucket}", expanded=True):
+                        show(inv_view(detail), money=["Invoice amount", "Paid so far", "Balance"])
+        except Exception:
+            pass
+    st.markdown("**Interactive receivables filters**")
+    fr1, fr2 = st.columns([2, 1])
+    retailer_q = fr1.text_input("Search retailer", placeholder="Type a retailer name...", key="ar_search").strip().lower()
+    bucket_q = fr2.selectbox("Ageing bucket", ["All"] + BUCKETS, key="ar_bucket")
+    ar_bal = m["ret_bal"].copy()
+    if retailer_q:
+        ar_bal = ar_bal[ar_bal.astype(str).apply(lambda col: col.str.lower().str.contains(retailer_q, na=False)).any(axis=1)]
+    ar_inv = m["open_inv"].copy()
+    if retailer_q:
+        party_col = "party" if "party" in ar_inv.columns else ("retailer" if "retailer" in ar_inv.columns else None)
+        if party_col: ar_inv = ar_inv[ar_inv[party_col].astype(str).str.lower().str.contains(retailer_q, na=False)]
+    if bucket_q != "All" and "bucket" in ar_inv.columns:
+        ar_inv = ar_inv[ar_inv["bucket"].astype(str) == bucket_q]
+    with st.expander("Retailer-wise balances | filtered table", expanded=False):
+        show(ar_bal, money=["Invoiced", "Paid", "Outstanding", "Overdue"])
+    with st.expander("Open invoices | click to expand", expanded=False):
+        show(inv_view(ar_inv.sort_values("due_date")), money=["Invoice amount", "Paid so far", "Balance"])
 
 # ---------------------------------------------------------------- PAYABLES
 with tab_pay:
@@ -2494,14 +2592,25 @@ with tab_pay:
     c[0].metric("Total outstanding", money(p["outstanding"]))
     c[1].metric("Overdue bills", money(p["overdue"]))
     c[2].metric("Not yet due", money(p["current"]))
-    st.markdown("**Supplier-wise balances**")
-    show(m["sup_bal"], money=["Billed", "Paid", "Outstanding", "Overdue"])
+    st.markdown("**Interactive payables filters**")
+    supplier_q = st.text_input("Search supplier", placeholder="Type a supplier name...", key="ap_search").strip().lower()
+    sup_bal = m["sup_bal"].copy()
+    if supplier_q:
+        sup_bal = sup_bal[sup_bal.astype(str).apply(lambda col: col.str.lower().str.contains(supplier_q, na=False)).any(axis=1)]
+    open_bills_filtered = m["open_bills"].copy()
+    if supplier_q:
+        party_col = "party" if "party" in open_bills_filtered.columns else ("supplier" if "supplier" in open_bills_filtered.columns else None)
+        if party_col: open_bills_filtered = open_bills_filtered[open_bills_filtered[party_col].astype(str).str.lower().str.contains(supplier_q, na=False)]
+    with st.expander("Supplier-wise balances | filtered table", expanded=False):
+        show(sup_bal, money=["Billed", "Paid", "Outstanding", "Overdue"])
     st.markdown("**Overdue bills**")
-    od = m["open_bills"][m["open_bills"]["days_overdue"] > 0].sort_values("days_overdue", ascending=False)
-    show(bill_view(od), money=["Bill amount", "Paid so far", "Balance"])
+    od = open_bills_filtered[open_bills_filtered["days_overdue"] > 0].sort_values("days_overdue", ascending=False)
+    with st.expander("Overdue bills | click to expand", expanded=False):
+        show(bill_view(od), money=["Bill amount", "Paid so far", "Balance"])
     st.markdown("**Upcoming due dates**")
-    up = m["open_bills"][m["open_bills"]["days_overdue"] == 0].sort_values("due_date")
-    show(bill_view(up), money=["Bill amount", "Paid so far", "Balance"])
+    up = open_bills_filtered[open_bills_filtered["days_overdue"] == 0].sort_values("due_date")
+    with st.expander("Upcoming bills | click to expand", expanded=False):
+        show(bill_view(up), money=["Bill amount", "Paid so far", "Balance"])
     if fc is not None:
         st.markdown("**Weekly expected cash going out (from the unified forecast)**")
         wk = fc[["Week", "Total outflows"]].rename(columns={"Total outflows": "Total"})
@@ -2531,7 +2640,19 @@ with tab_fc:
         k[1].metric("Walk-forward accuracy", "n/a" if ml["acc"] is None else f"{ml['acc']:.0f}%")
         k[2].metric("Lowest cash (13 weeks)", money(float(fc["Closing cash"].min())))
         k[3].metric("Weeks below minimum", f"{n_short} of 13")
-        st.plotly_chart(vis["forecast"], use_container_width=True, key="fc_main")
+        forecast_event = st.plotly_chart(vis["forecast"], use_container_width=True, key="fc_main",
+                                          on_select="rerun", selection_mode="points")
+        try:
+            forecast_points = forecast_event.selection.points
+            if forecast_points:
+                week_index = int(forecast_points[0].get("point_index", 0))
+                if 0 <= week_index < len(fc):
+                    selected_week = fc.iloc[week_index]
+                    st.info(f"Drill-down {selected_week['Week']}: expected inflows {money(float(selected_week.get('Total inflows', selected_week.get('Inflows', 0))))}, "
+                            f"outflows {money(float(selected_week.get('Total outflows', selected_week.get('Outflows', 0))))}, "
+                            f"closing cash {money(float(selected_week['Closing cash']))}.")
+        except Exception:
+            pass
         a, b = st.columns(2)
         a.plotly_chart(vis["heat"], use_container_width=True, key="fc_heat")
         b.plotly_chart(vis["stress"], use_container_width=True, key="fc_stress")
@@ -2636,6 +2757,14 @@ with tab_rep:
     st.write("Sheets: Summary, Forecast 13 weeks, Forecast 28 days, Accuracy, Collect first, Delay bills, Receivables, Retailer Balances, Payables, Supplier Balances, Macro news.")
     if st.session_state["synthetic"]:
         st.warning("The report will be based on SYNTHETIC data. Do not present it as real performance.")
-    st.download_button("Download Excel report", data=report_bytes,
-                       file_name="cashflow_ai_report.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    exp1, exp2 = st.columns(2)
+    exp1.download_button("Download Excel report", data=report_bytes,
+                         file_name="cashflow_ai_report.xlsx",
+                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+    try:
+        pdf_bytes = build_pdf_report(ctx)
+        exp2.download_button("Download PDF executive report", data=pdf_bytes,
+                             file_name="cashflow_ai_executive_report.pdf", mime="application/pdf",
+                             use_container_width=True)
+    except ImportError:
+        exp2.warning("PDF export needs reportlab. Add reportlab>=4.0.0 to requirements.txt to enable it.")

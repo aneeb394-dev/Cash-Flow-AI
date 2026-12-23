@@ -857,6 +857,44 @@ def to_canon(d):
             "expenses": rn("expenses", {"expense_id": "id"})[CANON["expenses"]]}
 
 
+def enforce_legacy_types(tables):
+    """Last-line type guard for all five uploaded/demo tables before calculations."""
+    fixed = {}
+    for key, schema in SCHEMAS.items():
+        frame = tables.get(key)
+        if frame is None:
+            frame = legacy_empty(key)
+        frame = frame.copy()
+        for col in schema["dates"]:
+            if col in frame.columns:
+                frame[col] = pd.to_datetime(frame[col], errors="coerce", format="mixed").dt.normalize()
+        if "amount" in frame.columns:
+            # Handles numeric values, comma-formatted strings and currency text.
+            frame["amount"] = pd.to_numeric(
+                frame["amount"].astype("string").str.replace(r"[^0-9.\-]", "", regex=True),
+                errors="coerce"
+            ).fillna(0.0).astype("float64")
+        fixed[key] = frame
+    return fixed
+
+
+def enforce_canonical_types(tables):
+    """Ensure canonical calculation columns are true datetime/float dtypes."""
+    fixed = {}
+    for key, frame in tables.items():
+        frame = frame.copy()
+        for col in ("date", "due"):
+            if col in frame.columns:
+                frame[col] = pd.to_datetime(frame[col], errors="coerce", format="mixed").dt.normalize()
+        if "amount" in frame.columns:
+            frame["amount"] = pd.to_numeric(
+                frame["amount"].astype("string").str.replace(r"[^0-9.\-]", "", regex=True),
+                errors="coerce"
+            ).fillna(0.0).astype("float64")
+        fixed[key] = frame
+    return fixed
+
+
 def to_legacy(c):
     sp, bp = c["sales"].set_index("id")["party"], c["bills"].set_index("id")["party"]
     cp = c["cust_pay"].assign(retailer=lambda x: x["ref"].map(sp)).rename(columns={"id": "payment_id", "ref": "invoice_id", "date": "payment_date"})
@@ -2111,8 +2149,12 @@ try:
     opening, threshold = float(st.session_state["opening_cash"]), float(st.session_state["min_cash"])
     cur, biz = st.session_state["currency"], st.session_state["biz_name"]
     asof = pd.Timestamp(st.session_state["asof"]).normalize()
+    # Uploaded CSV/XLSX columns can arrive as pandas string/object dtypes even
+    # after validation. Normalize every date and amount column again at the
+    # calculation boundary so no string is ever subtracted from a float/date.
+    data = enforce_legacy_types(data)
     m = prepare(data, asof)
-    canon = to_canon(data)
+    canon = enforce_canonical_types(to_canon(data))
     months = span_months(canon, asof)
     gated = months < MIN_MONTHS
     prio = compute_party_priorities(canon, asof)
@@ -2136,6 +2178,8 @@ try:
                synthetic=st.session_state["synthetic"], ml=ml, mc=mc, stress=stress, cpi_u=cpi_u, extra=extra)
 except Exception as e:
     st.error(f"The data could not be processed: {e}")
+    with st.expander("Technical details (share this if the error continues)", expanded=True):
+        st.exception(e)
     st.stop()
 
 if m["ignored"]:

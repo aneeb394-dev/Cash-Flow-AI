@@ -461,17 +461,37 @@ def span_months(data, asof):
     return (ds.max() - ds.min()).days / 30.4375 if len(ds) else 0.0
 
 
+def _force_numpy_float(series, index=None):
+    """Return a NumPy-backed float64 Series, never an Arrow string/decimal array."""
+    numeric = pd.to_numeric(series.astype("string").str.replace(r"[^0-9.\-]", "", regex=True), errors="coerce")
+    values = numeric.to_numpy(dtype=np.float64, na_value=np.nan)
+    return pd.Series(values, index=series.index if index is None else index, dtype="float64")
+
+
 def doc_state(docs, pays, o):
     d = docs[docs["date"] <= o].copy()
     p = pays[(pays["date"] <= o) & pays["ref"].isin(d["id"])].sort_values("date").copy()
-    # Keep this calculation safe for CSV/XLSX columns imported as text.
-    d["amount"] = pd.to_numeric(d["amount"], errors="coerce").fillna(0.0).astype(float)
-    p["amount"] = pd.to_numeric(p["amount"], errors="coerce").fillna(0.0).astype(float)
-    d["paid"] = d["id"].map(p.groupby("ref")["amount"].sum()).fillna(0.0).astype(float)
-    d["bal"] = (d["amount"] - d["paid"]).clip(lower=0)
-    p["cum"] = p.groupby("ref")["amount"].cumsum()
-    p["tot"] = p["ref"].map(d.set_index("id")["amount"])
-    done = p[p["cum"] >= p["tot"] - TOL].groupby("ref")["date"].min()
+
+    # Convert every operand involved in balance arithmetic to NumPy-backed float64.
+    # This specifically prevents Arrow large_string - double errors on Streamlit Cloud.
+    d["amount"] = _force_numpy_float(d["amount"]).fillna(0.0)
+    p["amount"] = _force_numpy_float(p["amount"]).fillna(0.0)
+
+    paid_by_ref = p.groupby("ref")["amount"].sum()
+    d["paid"] = _force_numpy_float(d["id"].map(paid_by_ref)).fillna(0.0)
+    d["bal"] = pd.Series(
+        d["amount"].to_numpy(dtype=np.float64) - d["paid"].to_numpy(dtype=np.float64),
+        index=d.index, dtype="float64"
+    ).clip(lower=0.0)
+
+    p["cum"] = _force_numpy_float(p.groupby("ref")["amount"].cumsum()).fillna(0.0)
+    total_by_id = d.set_index("id")["amount"]
+    p["tot"] = _force_numpy_float(p["ref"].map(total_by_id))
+    # Compare plain float64 arrays so Arrow cannot dispatch subtract_checked on strings.
+    complete = p["cum"].to_numpy(dtype=np.float64) >= (
+        p["tot"].to_numpy(dtype=np.float64) - float(TOL)
+    )
+    done = p.loc[complete].groupby("ref")["date"].min()
     d["settled"] = pd.to_datetime(d["id"].map(done))
     d["is_open"] = d["bal"] > TOL
     d["overdue"] = np.where(d["is_open"], (o - d["due"]).dt.days.clip(lower=0), 0)

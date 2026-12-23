@@ -1996,14 +1996,14 @@ st.plotly_chart = _pc
 pio.templates["cf"].layout.margin = dict(l=6, r=6, t=28, b=6)
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Nastaliq+Urdu:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Noto+Nastaliq+Urdu:wght@400;500;600;700&display=swap');
 /* HK MODULAR, HORIZON and Papa Peter are preferred display fonts when installed locally.
    Inter is the readable fallback if those font files are not available. */
 @font-face { font-family:'HK MODULAR'; src: local('HK MODULAR'); }
 @font-face { font-family:'HORIZON'; src: local('HORIZON'); }
 @font-face { font-family:'Papa Peter'; src: local('Papa Peter'); }
 @font-face { font-family:'Noori Nastaleeq'; src: local('Noori Nastaleeq'), local('Jameel Noori Nastaleeq'); }
-:root { --cf-display:'HK MODULAR','HORIZON','Papa Peter','Inter','Segoe UI',sans-serif; --cf-body:'Inter','Segoe UI',system-ui,sans-serif; }
+:root { --cf-display:'Manrope','Inter','Segoe UI',sans-serif; --cf-body:'Inter','Segoe UI',system-ui,sans-serif; }
 html, body, [class*="css"] { font-family:var(--cf-body) !important; font-size:15px !important; color:#0b1f22 !important; }
 [lang="ur"], .urdu, [dir="rtl"] { font-family:'Noori Nastaleeq','Noto Nastaliq Urdu',serif !important; }
 .stApp { background:#f4f6f7; color:#0b1f22; }
@@ -2323,6 +2323,74 @@ div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]{
 [data-testid="stPopover"] button{border-radius:999px!important;}
 @media(max-width:900px){.block-container{padding:.75rem .65rem 1.5rem!important;}div[data-testid="stTabs"]{padding:7px!important;border-radius:15px!important;}div[data-baseweb="tab-list"]{overflow-x:auto!important;}button[data-baseweb="tab"]{padding:8px 10px!important;} .cf-workspace-context{padding:18px!important;}}
 
+
+/* FINANCE PRO DESIGN SYSTEM — clear typography, restrained colour, precise spacing */
+:root{
+ --fp-bg:#eef2f6;--fp-surface:#ffffff;--fp-surface-2:#f7f9fc;
+ --fp-ink:#142238;--fp-muted:#53647a;--fp-line:#d7e0ea;
+ --fp-navy:#10243b;--fp-teal:#087f72;--fp-blue:#2457c5;
+}
+html,body,[class*="css"],.stApp{font-family:'Inter','Segoe UI',sans-serif!important;font-size:16px!important;}
+.stApp{background:linear-gradient(135deg,#edf2f7 0%,#f7f9fc 54%,#e9f1f5 100%)!important;color:var(--fp-ink)!important;}
+.block-container{max-width:1600px!important;padding:1.35rem 1.55rem 2.2rem!important;}
+.stApp h1{font-size:2rem!important;line-height:1.2!important;font-weight:800!important;letter-spacing:-.045em!important;color:var(--fp-navy)!important;}
+.stApp h2{font-size:1.55rem!important;line-height:1.3!important;font-weight:750!important;color:var(--fp-navy)!important;}
+.stApp h3{font-size:1.22rem!important;font-weight:750!important;color:var(--fp-navy)!important;}
+.stApp p,.stApp li,.stApp label,.stCaption,.stMarkdown,.stText,.stRadio label,.stCheckbox label{
+ color:#26384e!important;font-size:1rem!important;line-height:1.58!important;
+}
+.stCaption,small{color:#53647a!important;}
+.cf-brandbar{background:#fff!important;border:1px solid #dce4ed!important;border-left:5px solid #087f72!important;border-radius:16px!important;padding:14px 20px!important;box-shadow:0 8px 24px rgba(20,39,66,.06)!important;}
+.cf-wordmark{font-family:'Manrope','Inter',sans-serif!important;font-size:1.75rem!important;letter-spacing:-.05em!important;}
+.cf-tagline{font-size:.94rem!important;color:#53647a!important;}
+.cf-badge{background:#e8f5f2!important;color:#086b61!important;border-color:#b8ded6!important;font-size:.72rem!important;}
+.cf-workspace-context{background:linear-gradient(115deg,#fff 0%,#f6f9ff 62%,#edf7f7 100%)!important;border:1px solid #dce5ef!important;border-radius:20px!important;padding:27px 30px!important;box-shadow:0 14px 32px rgba(24,43,70,.08)!important;}
+.cf-workspace-context strong{font-size:2rem!important;color:#142238!important;}
+.cf-context-kicker,.cf-panel-kicker{color:#2457c5!important;font-size:.74rem!important;letter-spacing:.16em!important;}
+.cf-context-sub{font-size:1rem!important;color:#53647a!important;}
+.cf-context-chip{background:#edf3ff!important;color:#2457c5!important;border:1px solid #d5e1fa!important;font-size:.72rem!important;}
+div[data-testid="stVerticalBlockBorderWrapper"]{background:linear-gradient(145deg,#fff,#f7f9fc)!important;border:1px solid #dce4ed!important;border-radius:18px!important;box-shadow:0 12px 28px rgba(20,39,66,.07),inset 0 1px 0 #fff!important;padding:12px!important;}
+div[data-testid="stTabs"]{background:#fff!important;border:1px solid #dce4ed!important;border-radius:18px!important;box-shadow:0 14px 34px rgba(20,39,66,.075)!important;padding:16px!important;}
+div[data-baseweb="tab-list"]{background:#f1f5f9!important;border:1px solid #e0e7ef!important;border-radius:13px!important;padding:6px!important;gap:5px!important;}
+button[data-baseweb="tab"]{padding:11px 14px!important;border-radius:9px!important;}
+button[data-baseweb="tab"] p{font-size:.94rem!important;font-weight:650!important;color:#465a72!important;}
+button[data-baseweb="tab"][aria-selected="true"]{background:#fff!important;border:1px solid #d7e2ef!important;box-shadow:0 3px 10px rgba(20,39,66,.08)!important;}
+button[data-baseweb="tab"][aria-selected="true"] p{color:#174c9c!important;}
+div[data-testid="stMetric"]{background:linear-gradient(145deg,#fff,#f8fbff)!important;border:1px solid #dce5ef!important;border-radius:15px!important;padding:18px!important;box-shadow:0 8px 20px rgba(20,39,66,.055)!important;}
+div[data-testid="stMetricLabel"] p{font-size:.78rem!important;font-weight:750!important;color:#53647a!important;letter-spacing:.055em!important;}
+div[data-testid="stMetricValue"]{font-size:1.75rem!important;font-weight:800!important;color:#142238!important;}
+.stButton>button,.stDownloadButton>button,[data-testid="stLinkButton"] a{background:linear-gradient(135deg,#087f72,#096b64)!important;border:1px solid #086b61!important;border-radius:10px!important;min-height:2.8rem!important;font-weight:700!important;box-shadow:0 5px 13px rgba(8,127,114,.16)!important;}
+.stButton>button p,.stDownloadButton>button p{color:#fff!important;font-size:.96rem!important;font-weight:700!important;}
+[data-baseweb="input"] input,[data-baseweb="select"]>div,.stTextArea textarea,
+[data-testid="stDateInput"] input,[data-testid="stNumberInput"] input{
+ background:#fff!important;color:#142238!important;border-color:#cbd6e2!important;
+ font-size:1rem!important;font-weight:550!important;min-height:2.8rem!important;
+}
+[data-baseweb="input"] input::placeholder,.stTextArea textarea::placeholder{color:#718198!important;opacity:1!important;}
+[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]{
+ width:100%!important;min-width:0!important;height:126px!important;min-height:126px!important;
+ border:1.5px dashed #9aacc2!important;border-radius:14px!important;background:#f8fafd!important;
+}
+[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] small,
+[data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"]{display:block!important;color:#53647a!important;font-size:.82rem!important;}
+[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] button{
+ background:#eaf1fb!important;color:#174c9c!important;border:1px solid #d0def1!important;
+ border-radius:8px!important;font-size:.85rem!important;
+}
+.upload-field-title{font-size:1rem!important;color:#142238!important;min-height:34px!important;}
+.upload-fields{font-size:.88rem!important;color:#53647a!important;}
+div[data-testid="stDataFrame"],div[data-testid="stTable"],div[data-testid="stPlotlyChart"],
+div[data-testid="stExpander"]{background:#fff!important;border:1px solid #dce4ed!important;border-radius:14px!important;}
+[data-testid="stPopover"] button{color:#174c9c!important;background:#eef3fb!important;border:1px solid #d7e2ef!important;}
+input[type="checkbox"]{accent-color:#087f72!important;}
+@media(max-width:900px){
+ .block-container{padding:.8rem .65rem 1.4rem!important;}
+ .cf-workspace-context{padding:19px!important;}
+ .cf-workspace-context strong{font-size:1.55rem!important;}
+ div[data-testid="stTabs"]{padding:8px!important;}
+ div[data-baseweb="tab-list"]{overflow-x:auto!important;}
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -2387,7 +2455,83 @@ if st.session_state["dark_mode"]:
     button[data-baseweb="tab"] p{color:#c4d0e2!important;}
     [data-baseweb="input"] input,[data-baseweb="select"]>div,.stTextArea textarea{background:#111c2e!important;color:#e7edf7!important;}
     div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]{background:#111c2e!important;border-color:#496184!important;}
-    </style>""", unsafe_allow_html=True)
+    
+/* DARK FINANCE PRO — enforce readable contrast on every widget and text surface */
+:root{
+ --fp-bg:#0b1422;--fp-surface:#142237;--fp-surface-2:#192b42;
+ --fp-ink:#f3f7fc;--fp-muted:#c2cede;--fp-line:#34465f;
+}
+html,body,[class*="css"],.stApp{color:#f3f7fc!important;}
+.stApp{background:linear-gradient(135deg,#0a1422 0%,#101e31 55%,#0b1928 100%)!important;color:#f3f7fc!important;}
+.stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp strong,
+.stApp p,.stApp li,.stApp label,.stApp span,.stApp small,
+.stApp .stMarkdown,.stApp .stText,.stApp .stCaption,
+.stApp [data-testid="stMarkdownContainer"],.stApp [data-testid="stWidgetLabel"],
+.stApp [data-testid="stWidgetLabel"] p{color:#edf3fb!important;opacity:1!important;}
+.stCaption,small,.cf-context-sub{color:#c2cede!important;}
+.cf-brandbar,.cf-workspace-context,.hero,.callout,.roman-summary{
+ background:#142237!important;color:#f3f7fc!important;border-color:#34465f!important;
+}
+.cf-wordmark,.cf-wm-dark,.cf-workspace-context strong{color:#f5f8fd!important;}
+.cf-tagline,.cf-context-sub{color:#c2cede!important;}
+.cf-badge,.cf-context-chip{background:#1d3551!important;color:#a9c9ff!important;border-color:#3b5879!important;}
+.cf-context-kicker,.cf-panel-kicker{color:#9bbcff!important;}
+div[data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stTabs"],
+div[data-testid="stMetric"],div[data-testid="stExpander"],
+div[data-testid="stPlotlyChart"],div[data-testid="stDataFrame"],
+div[data-testid="stTable"]{
+ background:linear-gradient(145deg,#172940,#122136)!important;
+ border:1px solid #34465f!important;color:#edf3fb!important;
+ box-shadow:0 12px 28px rgba(0,0,0,.24),inset 0 1px 0 rgba(255,255,255,.035)!important;
+}
+div[data-baseweb="tab-list"]{background:#1a2b42!important;border-color:#34465f!important;}
+button[data-baseweb="tab"] p{color:#c7d3e3!important;opacity:1!important;font-size:.94rem!important;}
+button[data-baseweb="tab"][aria-selected="true"]{background:#29415f!important;border-color:#49688d!important;}
+button[data-baseweb="tab"][aria-selected="true"] p{color:#ffffff!important;}
+div[data-testid="stMetricLabel"] p{color:#c2cede!important;}
+div[data-testid="stMetricValue"]{color:#ffffff!important;}
+.stApp [data-baseweb="input"] input,.stApp [data-baseweb="select"]>div,
+.stApp [data-baseweb="select"] span,.stApp [data-baseweb="select"] input,
+.stApp [data-testid="stDateInput"] input,.stApp [data-testid="stNumberInput"] input,
+.stApp .stTextArea textarea,.stApp input,.stApp textarea{
+ background:#0f1d30!important;color:#f7faff!important;
+ -webkit-text-fill-color:#f7faff!important;border-color:#465d79!important;
+ opacity:1!important;font-size:1rem!important;
+}
+.stApp input::placeholder,.stApp textarea::placeholder{color:#aebdd0!important;-webkit-text-fill-color:#aebdd0!important;opacity:1!important;}
+.stApp [data-baseweb="select"] svg,.stApp [data-testid="stDateInput"] svg{fill:#e6edf7!important;color:#e6edf7!important;}
+.stApp [role="radiogroup"] label,.stApp [role="checkbox"] label,
+.stApp [data-testid="stRadio"] label,.stApp [data-testid="stCheckbox"] label{
+ color:#edf3fb!important;opacity:1!important;
+}
+.stApp [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]{
+ background:#172940!important;border:1.5px dashed #58708f!important;color:#f3f7fc!important;
+}
+.stApp [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] *,
+.stApp [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"]{
+ color:#e5edf8!important;opacity:1!important;
+}
+.stApp [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] button{
+ background:#263e5b!important;color:#fff!important;border:1px solid #58708f!important;
+}
+.stApp .stButton>button,.stApp .stDownloadButton>button{
+ background:linear-gradient(135deg,#087f72,#08665f)!important;border-color:#2ca99b!important;
+ color:#fff!important;
+}
+.stApp .stButton>button p,.stApp .stDownloadButton>button p{color:#fff!important;opacity:1!important;}
+.stApp [data-testid="stExpander"] summary,.stApp [data-testid="stExpander"] summary *,
+.stApp [data-testid="stPopover"] button,.stApp [data-testid="stPopover"] button *{
+ color:#edf3fb!important;opacity:1!important;
+}
+.stApp hr{border-color:#34465f!important;}
+.tbl-wrap{background:#142237!important;border-color:#34465f!important;}
+.tbl-wrap table,.tbl-wrap td{color:#edf3fb!important;}
+.tbl-wrap td{border-bottom-color:#34465f!important;}
+.tbl-wrap tr:nth-child(even) td{background:#192b42!important;}
+.upload-field-title,.upload-fields{color:#d5dfed!important;}
+.bdg{color:#142238!important;}
+
+</style>""", unsafe_allow_html=True)
 
 if st.session_state["synthetic"]:
     st.warning("SYNTHETIC DATA: everything shown comes from a fictional demo distributor. "

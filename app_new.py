@@ -2034,6 +2034,150 @@ div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] 
   border-radius:6px; padding:16px 18px; margin:8px 0 14px; font-size:1rem; line-height:1.8; color:#173135; }
 
 
+
+/* ==================================================================
+   CASHFLOW AI — ORIGINAL WORKSPACE UI (presentation layer only)
+   Inspired by modern spreadsheet/analytics SaaS conventions; no copied
+   SheetWise assets, branding, text, or proprietary layout.
+   ================================================================== */
+:root {
+  --cf-bg:#f5f7fb; --cf-surface:#ffffff; --cf-ink:#182230;
+  --cf-muted:#667085; --cf-line:#e4e9f0; --cf-primary:#3157d5;
+  --cf-primary-soft:#edf2ff; --cf-teal:#0f8b83; --cf-shadow:0 5px 20px rgba(16,24,40,.055);
+}
+.stApp { background:var(--cf-bg) !important; }
+.block-container { padding:1.15rem 2rem 2rem !important; max-width:1600px !important; }
+header[data-testid="stHeader"] { background:rgba(245,247,251,.88) !important; }
+#MainMenu { visibility:hidden; }
+footer { visibility:hidden; }
+.stApp, .stApp p, .stApp label, .stApp li, .stApp input, .stApp button,
+.stApp textarea, .stApp select { font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif !important; }
+.stApp h1 { color:#172033 !important; font-size:1.8rem !important; letter-spacing:-.045em !important; }
+.stApp h2 { color:#172033 !important; font-size:1.38rem !important; letter-spacing:-.025em !important; margin-top:.7rem !important; }
+.stApp h3 { color:#25324a !important; font-size:1.08rem !important; letter-spacing:-.015em !important; }
+.stApp p, .stApp li, .stApp label { color:#475467 !important; }
+.stCaption, [data-testid="stCaptionContainer"] p { color:#7b8495 !important; font-size:.82rem !important; }
+
+/* Branded workspace header */
+.cf-brandbar { background:linear-gradient(110deg,#fff 0%,#fbfcff 70%,#f1f5ff 100%) !important;
+  border:1px solid #e4e9f2 !important; border-left:4px solid #3157d5 !important;
+  border-radius:16px !important; padding:13px 18px !important; margin:0 0 15px !important;
+  box-shadow:var(--cf-shadow) !important; }
+.cf-logo-box { width:44px !important; height:44px !important; }
+.cf-wordmark { font-family:Inter,system-ui,sans-serif !important; font-size:1.45rem !important;
+  font-weight:800 !important; letter-spacing:-.055em !important; }
+.cf-wm-dark { color:#172033 !important; }
+.cf-wm-teal { color:#3157d5 !important; }
+.cf-tagline { color:#667085 !important; font-size:.82rem !important; font-weight:500 !important; }
+.cf-badge { color:#3157d5 !important; background:#edf2ff !important; border:1px solid #dce5ff !important;
+  border-radius:999px !important; padding:6px 11px !important; font-size:.66rem !important; }
+
+/* Sidebar: distinct workspace rail */
+section[data-testid="stSidebar"] { background:#17233c !important; min-width:258px !important; max-width:258px !important;
+  border-right:1px solid #243452 !important; }
+section[data-testid="stSidebar"] > div { padding:1.1rem .9rem !important; }
+section[data-testid="stSidebar"] :is(h1,h2,h3,label,p,span,small,div) { color:#e8eefb !important; }
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p { color:#b9c5dc !important; font-size:.77rem !important; font-weight:600 !important; }
+section[data-testid="stSidebar"] input, section[data-testid="stSidebar"] [data-baseweb="select"] > div {
+  background:#fff !important; color:#172033 !important; border:1px solid #d9e0ec !important; border-radius:9px !important; }
+section[data-testid="stSidebar"] hr { border-color:#344361 !important; margin:1rem 0 !important; }
+section[data-testid="stSidebar"] .stButton button, section[data-testid="stSidebar"] .stDownloadButton button {
+  background:#3157d5 !important; border:1px solid #4268e4 !important; border-radius:9px !important;
+  min-height:2.45rem !important; }
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] strong { color:#fff !important; }
+
+/* Navigation tabs become a modern app navigation strip */
+div[data-testid="stTabs"] { margin-top:4px !important; }
+div[data-baseweb="tab-list"] { gap:5px !important; padding:6px !important; margin:0 0 17px !important;
+  background:#fff !important; border:1px solid #e5eaf2 !important; border-radius:13px !important;
+  box-shadow:0 2px 8px rgba(16,24,40,.035) !important; overflow-x:auto !important; }
+button[data-baseweb="tab"] { border-radius:9px !important; padding:9px 14px !important; min-height:39px !important;
+  background:transparent !important; border:0 !important; }
+button[data-baseweb="tab"] p { color:#667085 !important; font-size:.82rem !important; font-weight:650 !important; white-space:nowrap !important; }
+button[data-baseweb="tab"][aria-selected="true"] { background:#edf2ff !important; }
+button[data-baseweb="tab"][aria-selected="true"] p { color:#3157d5 !important; font-weight:750 !important; }
+div[data-baseweb="tab-highlight"] { display:none !important; }
+
+/* KPI cards */
+div[data-testid="stMetric"] { background:#fff !important; border:1px solid #e6eaf1 !important;
+  border-radius:14px !important; padding:15px 16px !important; min-height:102px !important;
+  box-shadow:var(--cf-shadow) !important; transition:transform .15s ease,box-shadow .15s ease !important; }
+div[data-testid="stMetric"]:hover { transform:translateY(-2px); box-shadow:0 9px 24px rgba(16,24,40,.09) !important; }
+div[data-testid="stMetricLabel"] p { color:#778196 !important; font-size:.72rem !important; font-weight:700 !important;
+  letter-spacing:.045em !important; text-transform:uppercase !important; }
+div[data-testid="stMetricValue"] { color:#172033 !important; font-size:1.55rem !important; font-weight:800 !important; letter-spacing:-.04em !important; }
+div[data-testid="stMetricDelta"] { font-size:.76rem !important; }
+
+/* Charts, tables, expanders and alerts */
+div[data-testid="stPlotlyChart"], div[data-testid="stExpander"],
+div[data-testid="stDataFrame"], div[data-testid="stTable"] {
+  background:#fff !important; border:1px solid #e6eaf1 !important; border-radius:14px !important;
+  box-shadow:0 3px 12px rgba(16,24,40,.035) !important; overflow:hidden !important; }
+div[data-testid="stExpander"] summary { color:#25324a !important; font-weight:650 !important; }
+div[data-testid="stAlert"] { border-radius:12px !important; border:1px solid #e6eaf1 !important; }
+.stButton>button, .stDownloadButton>button, [data-testid="stLinkButton"] a {
+  background:#3157d5 !important; color:#fff !important; border:1px solid #3157d5 !important;
+  border-radius:9px !important; padding:.48rem .95rem !important; min-height:2.45rem !important;
+  font-weight:650 !important; box-shadow:0 2px 5px rgba(49,87,213,.12) !important; }
+.stButton>button:hover, .stDownloadButton>button:hover { background:#2648b8 !important; border-color:#2648b8 !important; }
+.stButton>button:disabled { background:#c7d0e4 !important; border-color:#c7d0e4 !important; }
+[data-baseweb="input"] input, [data-baseweb="select"] > div, [data-testid="stDateInput"] input,
+.stTextArea textarea { border-radius:9px !important; border-color:#dce2ec !important; }
+
+/* Upload panel: rectangular drop areas like a modern data workspace */
+div[data-testid="stFileUploader"] { width:100%; display:flex; justify-content:center; }
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] {
+  box-sizing:border-box; width:100% !important; min-width:0 !important; height:108px !important;
+  min-height:108px !important; padding:9px !important; border:1.5px dashed #b8c5dc !important;
+  border-radius:13px !important; background:#fbfcff !important; display:flex; align-items:center;
+  justify-content:center; text-align:center; overflow:hidden; transition:all .15s ease !important; }
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:hover {
+  border-color:#3157d5 !important; background:#f3f6ff !important; }
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > div {
+  flex-direction:column !important; gap:3px !important; align-items:center !important; }
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] small { display:none !important; }
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] button {
+  min-height:27px !important; padding:2px 8px !important; font-size:11px !important; }
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] svg {
+  width:23px !important; height:23px !important; color:#3157d5 !important; }
+.upload-field-title { color:#26344d !important; font-size:.84rem !important; font-weight:750 !important; min-height:38px !important; }
+.upload-fields { color:#7a8497 !important; font-size:.7rem !important; line-height:1.45 !important; }
+
+/* Custom summary and callouts */
+.roman-summary { background:linear-gradient(115deg,#fff 0%,#f8faff 100%) !important;
+  border:1px solid #e1e8f6 !important; border-left:4px solid #3157d5 !important;
+  border-radius:14px !important; padding:18px 20px !important; margin:10px 0 17px !important;
+  color:#344054 !important; font-size:.96rem !important; line-height:1.85 !important;
+  box-shadow:0 3px 12px rgba(16,24,40,.035) !important; }
+.hero, .callout { background:#fff !important; border:1px solid #e6eaf1 !important;
+  border-radius:12px !important; padding:13px 15px !important; margin:8px 0 12px !important; }
+.callout { border-left:4px solid #3157d5 !important; }
+.callout.warn { border-left-color:#d69b25 !important; background:#fffdf7 !important; }
+.callout.danger { border-left-color:#d04444 !important; background:#fff8f7 !important; }
+.callout.ok { border-left-color:#16856f !important; background:#f7fcfa !important; }
+.sum { border:1px solid #e4e9f2 !important; border-left:4px solid #3157d5 !important;
+  border-radius:12px !important; padding:14px 16px !important; }
+.tbl-wrap { border:1px solid #e4e9f2 !important; border-radius:12px !important; }
+.tbl-wrap th { background:#f1f4fa !important; color:#344054 !important; padding:10px 12px !important; }
+.tbl-wrap td { padding:9px 12px !important; }
+
+.cf-workspace-context { display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:4px 3px 13px; margin:0 0 4px; }
+.cf-workspace-context > div { display:flex; flex-direction:column; gap:2px; }
+.cf-context-kicker { color:#8a94a6; font-size:.63rem; font-weight:800; letter-spacing:.13em; }
+.cf-workspace-context strong { color:#202b40; font-size:1.08rem; letter-spacing:-.025em; }
+.cf-context-sub { color:#7a8497; font-size:.78rem; }
+.cf-context-chip { color:#3157d5; background:#edf2ff; border:1px solid #dce5ff; border-radius:999px;
+  padding:6px 10px; font-size:.64rem; font-weight:800; letter-spacing:.045em; white-space:nowrap; }
+/* Responsive layout */
+@media (max-width:900px) {
+  .block-container { padding:.8rem .75rem 1.4rem !important; }
+  .cf-tagline { display:none !important; }
+  .cf-badge { font-size:.56rem !important; }
+  section[data-testid="stSidebar"] { min-width:220px !important; max-width:220px !important; }
+  button[data-baseweb="tab"] { padding:8px 10px !important; }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -2055,6 +2199,10 @@ with st.sidebar:
     st.caption("Single-user MVP. " + DISCLAIMER)
 
 render_brand_header()
+st.markdown(
+    """<div class="cf-workspace-context"><div><span class="cf-context-kicker">WORKSPACE</span><strong>Financial Control Centre</strong><span class="cf-context-sub">A clear view of cash, collections and upcoming commitments</span></div><span class="cf-context-chip">●&nbsp; CASHFLOW WORKSPACE</span></div>""",
+    unsafe_allow_html=True,
+)
 if st.session_state["synthetic"]:
     st.warning("SYNTHETIC DATA: everything shown comes from a fictional demo distributor. "
                "It is NOT real and says nothing about real-world performance.")

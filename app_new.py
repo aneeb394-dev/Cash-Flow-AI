@@ -477,22 +477,30 @@ def doc_state(docs, pays, o):
     d["amount"] = _force_numpy_float(d["amount"]).fillna(0.0)
     p["amount"] = _force_numpy_float(p["amount"]).fillna(0.0)
 
-    paid_by_ref = p.groupby("ref")["amount"].sum()
-    d["paid"] = _force_numpy_float(d["id"].map(paid_by_ref)).fillna(0.0)
+    # Use ordinary Python dictionaries for lookups. Pandas 3.x may try to
+    # coerce a datetime-valued Series mapper to float64 when mapping Arrow arrays.
+    paid_by_ref = p.groupby("ref")["amount"].sum().to_dict()
+    paid_values = [float(paid_by_ref.get(ref, 0.0) or 0.0)
+                   for ref in d["id"].astype(object).tolist()]
+    d["paid"] = pd.Series(paid_values, index=d.index, dtype="float64")
     d["bal"] = pd.Series(
         d["amount"].to_numpy(dtype=np.float64) - d["paid"].to_numpy(dtype=np.float64),
         index=d.index, dtype="float64"
     ).clip(lower=0.0)
 
     p["cum"] = _force_numpy_float(p.groupby("ref")["amount"].cumsum()).fillna(0.0)
-    total_by_id = d.set_index("id")["amount"]
-    p["tot"] = _force_numpy_float(p["ref"].map(total_by_id))
-    # Compare plain float64 arrays so Arrow cannot dispatch subtract_checked on strings.
+    total_by_id = d.set_index("id")["amount"].to_dict()
+    total_values = [float(total_by_id.get(ref, np.nan))
+                    for ref in p["ref"].astype(object).tolist()]
+    p["tot"] = pd.Series(total_values, index=p.index, dtype="float64")
+
+    # Compare plain float64 arrays so Arrow cannot dispatch arithmetic on strings.
     complete = p["cum"].to_numpy(dtype=np.float64) >= (
         p["tot"].to_numpy(dtype=np.float64) - float(TOL)
     )
-    done = p.loc[complete].groupby("ref")["date"].min()
-    d["settled"] = pd.to_datetime(d["id"].map(done))
+    done = p.loc[complete].groupby("ref")["date"].min().to_dict()
+    settled_values = [done.get(ref, pd.NaT) for ref in d["id"].astype(object).tolist()]
+    d["settled"] = pd.to_datetime(pd.Series(settled_values, index=d.index))
     d["is_open"] = d["bal"] > TOL
     d["overdue"] = np.where(d["is_open"], (o - d["due"]).dt.days.clip(lower=0), 0)
     return d

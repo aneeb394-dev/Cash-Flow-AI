@@ -24,6 +24,11 @@ import streamlit.components.v1 as components
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 try:
+    from xgboost import XGBRegressor
+except ImportError:
+    XGBRegressor = None
+
+try:
     import statsmodels.api as sm
 except ImportError:
     sm = None
@@ -33,13 +38,20 @@ except ImportError:
 # =====================================================================
 GROQ_MODEL = "openai/gpt-oss-120b"
 HORIZON_WEEKS = 13
+DAILY_DAYS = 28
 OPEN_TOL = 1.0
+TOL = 1.0
 MIN_MONTHS = 6.0
+HIGH_DELAY, MED_DELAY = 20, 7
+HIGH_LATE, MED_LATE = 0.60, 0.30
 BUCKETS = ["Not yet due", "1-30 days", "31-60 days", "61-90 days", "90+ days"]
 DAY = pd.Timedelta(days=1)
 INK, TEAL, CORAL, GOLD, PALE = "#082326", "#0f766e", "#b42318", "#c88200", "#b7d8d3"
 GATE_MSG = "WARNING: Your data is not enough for forecasting and better results. Please upload at least 6 months of historical data."
-DISCLAIMER = "Accuracy is measured by back-testing the model on your own history. Treat the forecast as a decision-support estimate, not a guarantee."
+DISCLAIMER = (
+    "Accuracy is measured by back-testing the model on your own history (see the Forecast tab). "
+    "Treat the forecast as a decision-support estimate, not a guarantee."
+)
 
 SCHEMAS = {
     "sales": dict(label="Sales invoices", id="invoice_id",
@@ -109,6 +121,29 @@ ERP_PRESETS = {
     "Other ERP or Excel export (auto-detect)": None,
 }
 
+_NULLS = {"", "-", "--", "---", "n/a", "na", "n.a", "nan", "none", "null", "nil", "?", "#n/a", "#ref!", "#value!", "undefined", "tbd"}
+_TOTAL = re.compile(r"(grand |sub ?)?totals?:?|sum|balance (b/f|c/f)", re.I)
+LABELS = {
+    "inv_id": "Invoice ID", "retailer": "Retailer", "inv_date": "Invoice date", "inv_due": "Invoice due date", "inv_amount": "Invoice amount",
+    "rcpt_id": "Customer payment ID", "rcpt_date": "Customer payment date", "rcpt_amount": "Customer payment amount",
+    "bill_id": "Bill ID", "supplier": "Supplier", "bill_date": "Bill date", "bill_due": "Bill due date", "bill_amount": "Bill amount",
+    "spay_id": "Supplier payment ID", "spay_date": "Supplier payment date", "spay_amount": "Supplier payment amount",
+    "exp_id": "Expense ID", "exp_cat": "Expense category", "exp_date": "Expense date", "exp_amount": "Expense amount",
+    "id": "ID (generic)", "party": "Party (generic)", "date": "Date (generic)", "due": "Due date (generic)", "amount": "Amount (generic)",
+    "ref": "Reference to invoice/bill", "cat": "Category (generic)",
+}
+SPEC = {
+    "sales": dict(id=("inv_id", "id"), party=("retailer", "party"), date=("inv_date", "date"), due=("inv_due", "due"), amount=("inv_amount", "amount")),
+    "cust_pay": dict(id=("rcpt_id", "id"), ref=("ref", "inv_id"), party=("retailer", "party"), date=("rcpt_date", "date"), amount=("rcpt_amount", "amount")),
+    "bills": dict(id=("bill_id", "id"), party=("supplier", "party"), date=("bill_date", "date"), due=("bill_due", "due"), amount=("bill_amount", "amount")),
+    "sup_pay": dict(id=("spay_id", "id"), ref=("ref", "bill_id"), party=("supplier", "party"), date=("spay_date", "date"), amount=("spay_amount", "amount")),
+    "expenses": dict(id=("exp_id", "id"), cat=("exp_cat", "cat"), date=("exp_date", "date"), amount=("exp_amount", "amount")),
+}
+_GENERIC = {"id", "party", "date", "amount"}
+_TYPE_NAMES = {"type", "doc_type", "document_type", "entry_type", "transaction_type", "txn_type", "record_type", "voucher_type", "trans_type", "kind"}
+_REF_NAMES = {"ref", "ref_id", "ref_no", "reference", "reference_no", "reference_id", "invoice_ref", "bill_ref"}
+
+
 # =====================================================================
 # 2. DATA VALIDATION & NORMALIZATION
 # =====================================================================
@@ -121,7 +156,7 @@ def _txt(v):
         return np.nan
     t = unicodedata.normalize("NFKC", str(v)).replace("\u200b", "").replace("\ufeff", "").replace("\xa0", " ")
     t = re.sub(r"\s+", " ", t).strip()
-    return np.nan if t.lower() in {"", "-", "--", "n/a", "na", "nan", "none", "null", "nil", "?"} else t
+    return np.nan if t.lower() in _NULLS else t
 
 
 def to_amount(series):
@@ -141,16 +176,286 @@ def to_amount(series):
     return series.map(f).astype(float)
 
 
-def to_dates(s):
-    def p(dayfirst):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            try:
-                return pd.to_datetime(s, errors="coerce", dayfirst=dayfirst, format="mixed")
-            except (TypeError, ValueError):
-                return pd.to_datetime(s, errors="coerce", dayfirst=dayfirst)
-    a, b = p(False), p(True)
-    return (b if b.notna().sum() > a.notna().sum() else a).dt.normalize()
+def to_dates(series):
+    s = series.copy()
+    plain = s.map(lambda v: v if isinstance(v, (int, float, str, np.integer, np.floating)) and not isinstance(v, bool) else np.nan)
+    num = pd.to_numeric(plain, errors="coerce")
+    out = pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
+    ser = num.between(20000, 60000)
+    out[ser] = pd.Timestamp("1899-12-30") + pd.to_timedelta(num[ser], unit="D")
+    rest = ~ser & s.notna()
+    if rest.any():
+        txt = s[rest].astype(str).str.strip()
+        iso = txt.str.match(r"\d{4}-\d{1,2}-\d{1,2}")
+        out.loc[txt[iso].index] = pd.to_datetime(txt[iso].str.split(r"[ T]").str[0], format="%Y-%m-%d", errors="coerce")
+        txt, best = txt[~iso], None
+        for dfirst in (True, False):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                p = pd.to_datetime(txt, errors="coerce", dayfirst=dfirst, format="mixed")
+            if best is None or p.notna().sum() > best.notna().sum():
+                best = p
+        out.loc[txt.index] = best
+    out = out.dt.normalize()
+    out[out.notna() & ((out.dt.year < 2000) | (out.dt.year > date.today().year + 2))] = pd.NaT
+    return out
+
+
+def clean_id(series):
+    def f(v):
+        if pd.isna(v):
+            return np.nan
+        t = re.sub(r"\s+", "", re.sub(r"\.0+$", "", str(v).strip().upper()))
+        return t or np.nan
+    return series.map(f)
+
+
+def canon_map(series, log=None, label=""):
+    s = series.dropna().astype(str)
+    if s.empty:
+        return {}
+    key = lambda t: re.sub(r"\s+", " ", re.sub(r"\b(ltd|limited|pvt|private|co|company|the)\b", "", re.sub(r"[^a-z0-9]+", " ", t.lower().replace("&", " and ")))).strip() or t.lower()
+    keys = s.map(key)
+    canon, kmap = [], {}
+    for k in keys.value_counts().index:
+        hit = next((c for c in canon if difflib.SequenceMatcher(None, k, c).ratio() >= 0.93), None)
+        if hit is None:
+            canon.append(k)
+        kmap[k] = hit or k
+    grp = keys.map(kmap)
+    disp = s.groupby(grp).agg(lambda x: x.value_counts().index[0]).map(lambda t: t.title() if (t.isupper() or t.islower()) else t)
+    mp = {o: disp[g] for o, g in zip(s, grp)}
+    changed = sum(1 for o, v in mp.items() if o != v)
+    if log is not None and changed:
+        log.append(("info", f"{label}: {changed} spelling variant(s) merged into {len(set(mp.values()))} clean names"))
+    return mp
+
+
+def apply_map(series, mp):
+    return series.map(lambda v: mp.get(str(v), v) if pd.notna(v) else v)
+
+
+def deep_clean_frame(raw, log):
+    df = raw.copy()
+    cols, seen = [], {}
+    for i, c in enumerate(df.columns):
+        n = _hnorm(c) or f"col_{i}"
+        cols.append(n if n not in seen else f"{n}_{seen[n] + 1}")
+        seen[n] = seen.get(n, 0) + 1
+    df.columns = cols
+    n0 = len(df)
+    for c in df.columns:
+        if df[c].dtype == object:
+            df[c] = df[c].map(_txt)
+    df = df.dropna(how="all").dropna(axis=1, how="all")
+    names = set(df.columns)
+    hdr = df.apply(lambda r: sum(isinstance(v, str) and _hnorm(v) in names for v in r.values) >= max(2, len(names) // 3), axis=1)
+    tot = df.apply(lambda r: any(isinstance(v, str) and _TOTAL.fullmatch(v) for v in r.values), axis=1)
+    df = df[~(hdr | tot)].drop_duplicates()
+    if n0 - len(df):
+        log.append(("info", f"Rows kept: {len(df):,} of {n0:,}"))
+    return df.reset_index(drop=True)
+
+
+def classify_col(name):
+    t = set(name.split("_"))
+    if name in _TYPE_NAMES:
+        return "type"
+    if name in _REF_NAMES or t & {"against", "linked", "applied"}:
+        return "ref"
+    ent = (
+        "AP" if t & {"supplier", "vendor", "purchase", "purchases", "procurement", "payable", "payables"} else
+        "EXP" if t & {"expense", "expenses", "exp", "opex", "overhead"} else
+        "AR" if t & {"customer", "retailer", "client", "shop", "sale", "sales", "invoice", "inv", "receipt", "receipts", "receivable", "collection", "buyer", "dealer", "outlet"} else
+        "AP" if "bill" in t else None
+    )
+    kind = "pay" if t & {"payment", "payments", "paid", "receipt", "receipts", "received", "rcpt", "collection", "payout", "pay", "settlement", "settled"} else "doc"
+    attr = (
+        "due" if "due" in t else
+        "date" if t & {"date", "dated", "on", "day"} else
+        "amount" if t & {"amount", "amt", "total", "value", "price", "cost", "paid", "received", "debit", "credit", "sum", "sales", "sale", "revenue", "purchases", "purchase"} else
+        "id" if t & {"id", "no", "number", "num", "code", "voucher", "vch"} else
+        "name" if t & {"name", "party", "customer", "retailer", "client", "shop", "buyer", "dealer", "outlet", "supplier", "vendor", "company", "store", "account"} else
+        "cat" if t & {"category", "head", "group"} else None
+    )
+    if attr is None:
+        return None
+    if ent is None:
+        return {"id": "id", "name": "party", "date": "date", "due": "due", "amount": "amount", "cat": "cat"}[attr] if kind == "doc" else {"id": "rcpt_id", "name": "retailer", "date": "rcpt_date", "amount": "rcpt_amount"}.get(attr)
+    if ent == "EXP":
+        return {"id": "exp_id", "date": "exp_date", "amount": "exp_amount", "cat": "exp_cat", "name": "exp_cat"}.get(attr)
+    pre = {"AR": ("inv", "rcpt", "retailer"), "AP": ("bill", "spay", "supplier")}[ent]
+    return pre[2] if attr == "name" else ({"due": f"{pre[0]}_due"}.get(attr) if attr == "due" else f"{pre[1] if kind == 'pay' else pre[0]}_{attr}")
+
+
+def classify_type(v):
+    w = set(_hnorm(v).split("_")) if pd.notna(v) else set()
+    if w & {"expense", "expenses", "exp", "opex", "overhead"}:
+        return "expense"
+    sup = bool(w & {"supplier", "vendor", "purchase", "purchases", "payable", "bill", "bills", "ap"})
+    pay = bool(w & {"payment", "payments", "paid", "receipt", "receipts", "received", "collection", "payout", "settlement", "rcpt", "pay"})
+    if pay and (sup or w & {"made", "out", "outgoing", "debit", "dr"}):
+        return "sup_pay"
+    if pay:
+        return "cust_pay"
+    if sup:
+        return "bill"
+    if w & {"sale", "sales", "invoice", "invoices", "inv", "revenue", "ar"}:
+        return "sale"
+    return None
+
+
+def link_payments(pay, docs, log, label):
+    pay = pay.copy()
+    kf = lambda x: re.sub(r"[^A-Z0-9]", "", str(x).upper())
+    dmap = {kf(i): i for i in docs["id"]}
+    pay["ref"] = [dmap.get(kf(v)) if pd.notna(v) else None for v in pay["ref"]]
+    ok = pay["ref"].notna()
+    pay.loc[ok, "party"] = pay.loc[ok, "ref"].map(docs.set_index("id")["party"])
+    good, bad = pay[ok], pay[~ok]
+    if bad.empty:
+        return pay
+    paid = good.groupby("ref")["amount"].sum()
+    bal = {i: a - float(paid.get(i, 0.0)) for i, a in zip(docs["id"], docs["amount"])}
+    by = {p: g for p, g in docs.groupby("party")}
+    out, fixed, lost = [], 0, 0.0
+    for r in bad.sort_values("date").itertuples():
+        g = by.get(r.party)
+        if g is None:
+            lost += r.amount
+            continue
+        ids = list(g.assign(_f=g["date"] > r.date).sort_values(["_f", "date"])["id"])
+        amt, parts = float(r.amount), []
+        ex = next((i for i in ids if abs(bal[i] - amt) <= 1.0), None)
+        if ex:
+            parts, bal[ex], amt = [(ex, amt)], bal[ex] - amt, 0.0
+        else:
+            for i in ids:
+                if amt <= 1.0:
+                    break
+                if bal[i] > 1.0:
+                    t = min(bal[i], amt)
+                    parts.append((i, t))
+                    bal[i] -= t
+                    amt -= t
+        lost += max(amt, 0.0) if amt > 1.0 else 0.0
+        fixed += bool(parts)
+        for k, (i, t) in enumerate(parts):
+            out.append(dict(id=r.id if len(parts) == 1 else f"{r.id}-{k + 1}", ref=i, party=r.party, date=r.date, amount=t))
+    log.append(("warning", f"{label}: {len(bad)} payment(s) re-linked ({fixed} matched, {lost:,.0f} unmatched removed)"))
+    return pd.concat([good, pd.DataFrame(out, columns=pay.columns)], ignore_index=True)
+
+
+def relation_report(t):
+    rows = []
+    for name, parent, pk, child, fk in [
+        ("sales_invoices.invoice_id -> customer_payments.invoice_id", "sales", "invoice_id", "cust_pay", "invoice_id"),
+        ("supplier_bills.bill_id -> supplier_payments.bill_id", "bills", "bill_id", "sup_pay", "bill_id"),
+    ]:
+        pr, ch = t[parent], t[child]
+        ok = ch[fk].isin(pr[pk]) if len(ch) else pd.Series(dtype=bool)
+        rows.append({"Relationship (parent key -> child key)": name, "Parent rows": len(pr), "Child rows": len(ch), "Linked %": 100.0 * ok.mean() if len(ok) else 100.0})
+    return pd.DataFrame(rows)
+
+
+def normalize_flat(raw, default_terms=30, dedupe_noid=True):
+    log = []
+    df = deep_clean_frame(raw, log)
+    fmap, tcol, ignored = {}, None, []
+    for c in df.columns:
+        f = classify_col(c)
+        if f == "type":
+            tcol = tcol or c
+        elif f is None or f in fmap:
+            ignored.append(c)
+        else:
+            fmap[f] = c
+    mapping = pd.DataFrame([(LABELS.get(f, f), c) for f, c in fmap.items()] + ([("Record type", tcol)] if tcol else []) + [("(not used)", c) for c in ignored], columns=["Detected as", "Your column"])
+
+    def pick(d, cands, wide):
+        for f in cands:
+            if (wide and f in _GENERIC) or f not in fmap:
+                continue
+            return d[fmap[f]]
+        return pd.Series(np.nan, index=d.index, dtype=object)
+
+    extract = lambda d, spec, wide: pd.DataFrame({k: pick(d, v, wide) for k, v in spec.items()}, index=d.index)
+    typed = tcol is not None
+    if typed:
+        kind = df[tcol].map(classify_type)
+        parts = {"sales": "sale", "cust_pay": "cust_pay", "bills": "bill", "sup_pay": "sup_pay", "expenses": "expense"}
+        raws = {k: extract(df[kind == v], SPEC[k], False) for k, v in parts.items()}
+    else:
+        raws = {k: extract(df, {**SPEC[k], "due": ("bill_due",)} if k == "bills" else SPEC[k], True) for k in SPEC}
+
+    T, present = {}, {}
+    for k, d in raws.items():
+        d = d.copy()
+        present[k] = d["amount"].notna()
+        d["amount"], d["date"] = to_amount(d["amount"]), to_dates(d["date"])
+        if "due" in d:
+            d["due"] = to_dates(d["due"])
+        for c in ("id", "ref"):
+            if c in d:
+                d[c] = clean_id(d[c])
+        for c in ("party", "cat"):
+            if c in d:
+                d[c] = d[c].map(_txt)
+        T[k] = d
+    for names, label in ((("sales", "cust_pay"), "Retailers"), (("bills", "sup_pay"), "Suppliers")):
+        mp = canon_map(pd.concat([T[n]["party"] for n in names]), log, label)
+        for n in names:
+            T[n]["party"] = apply_map(T[n]["party"], mp)
+    T["expenses"]["cat"] = apply_map(T["expenses"]["cat"], canon_map(T["expenses"]["cat"], log, "Expense categories"))
+
+    for k, pre in (("sales", "AUTO-INV-"), ("bills", "AUTO-BILL-")):
+        d = T[k]
+        miss = d["date"].notna() & (d["amount"] > 0) & d["id"].isna()
+        if miss.any():
+            g = d[miss].groupby(["party", "date", "due", "amount"], dropna=False).ngroup()
+            d.loc[miss, "id"] = pre + (g + 1).map("{:05d}".format)
+    if not typed:
+        for pk, dk in (("cust_pay", "sales"), ("sup_pay", "bills")):
+            T[pk]["ref"] = T[pk]["ref"].fillna(T[dk]["id"])
+            T[pk]["party"] = T[pk]["party"].fillna(T[dk]["party"])
+
+    for k in T:
+        d = T[k]
+        T[k] = d[d["amount"].notna() & (d["amount"] > 0) & d["date"].notna()].copy()
+
+    for k in ("sales", "bills"):
+        d = T[k].drop_duplicates("id", keep="first").copy()
+        d["due"] = d["due"].fillna(d["date"] + pd.Timedelta(days=default_terms))
+        d["due"] = d["due"].where(d["due"] >= d["date"], d["date"])
+        d["party"] = d["party"].fillna("Unknown " + ("retailer" if k == "sales" else "supplier"))
+        T[k] = d
+
+    for k, dk, pre in (("cust_pay", "sales", "AUTO-RCP-"), ("sup_pay", "bills", "AUTO-SPY-")):
+        d = T[k]
+        d = d.drop_duplicates(["id", "ref", "date", "amount"]) if d["id"].notna().any() else d
+        noid = d["id"].isna()
+        if dedupe_noid and noid.any():
+            d = pd.concat([d[~noid], d[noid].drop_duplicates(["ref", "party", "date", "amount"])])
+        d = d.reset_index(drop=True)
+        d.loc[d["id"].isna(), "id"] = [f"{pre}{i + 1:05d}" for i in range(int(d["id"].isna().sum()))]
+        T[k] = link_payments(d, T[dk], log, k) if len(T[dk]) else d.iloc[0:0]
+
+    d = T["expenses"]
+    d = d.drop_duplicates("id").reset_index(drop=True) if d["id"].notna().any() else d.reset_index(drop=True)
+    d.loc[d["id"].isna(), "id"] = [f"AUTO-EXP-{i + 1:05d}" for i in range(int(d["id"].isna().sum()))]
+    d["cat"] = d["cat"].fillna("Miscellaneous")
+    T["expenses"] = d
+
+    out = {
+        "sales": T["sales"].rename(columns={"id": "invoice_id", "party": "retailer", "date": "invoice_date", "due": "due_date"})[SCHEMAS["sales"]["cols"]],
+        "cust_pay": T["cust_pay"].rename(columns={"id": "payment_id", "ref": "invoice_id", "party": "retailer", "date": "payment_date"})[SCHEMAS["cust_pay"]["cols"]],
+        "bills": T["bills"].rename(columns={"id": "bill_id", "party": "supplier", "date": "bill_date", "due": "due_date"})[SCHEMAS["bills"]["cols"]],
+        "sup_pay": T["sup_pay"].rename(columns={"id": "payment_id", "ref": "bill_id", "party": "supplier", "date": "payment_date"})[SCHEMAS["sup_pay"]["cols"]],
+        "expenses": T["expenses"].rename(columns={"id": "expense_id", "cat": "category"})[SCHEMAS["expenses"]["cols"]],
+    }
+    for k, d_ in out.items():
+        log.append(("success", f"{FILES[k]}: {len(d_):,} clean rows"))
+    return out, log, mapping, relation_report(out)
 
 
 def clean_table(key, raw):
@@ -253,7 +558,11 @@ def load_and_validate_data(raw):
 
 
 def erp_prepare(files, erp):
-    frames = [pd.read_csv(f, dtype=str, keep_default_na=False) if f.name.lower().endswith(".csv") else (pd.read_json(f) if f.name.lower().endswith(".json") else pd.read_excel(f, dtype=object)) for f in files]
+    frames = [
+        pd.read_csv(f, dtype=str, keep_default_na=False) if f.name.lower().endswith(".csv")
+        else (pd.read_json(f) if f.name.lower().endswith(".json") else pd.read_excel(f, dtype=object))
+        for f in files
+    ]
     raw, p = pd.concat(frames, ignore_index=True), ERP_PRESETS[erp]
     if p is None:
         return raw
@@ -272,40 +581,6 @@ def erp_prepare(files, erp):
     if "type" in out:
         out["type"] = out["type"].map(lambda v: next((c for k, c in p["types"] if k in str(v).lower()), np.nan))
     return out
-
-
-def normalize_flat(raw, default_terms=30, dedupe_noid=True):
-    log = []
-    df = raw.copy()
-    df.columns = [_hnorm(c) or f"col_{i}" for i, c in enumerate(df.columns)]
-    tcol = next((c for c in df.columns if "type" in c), None)
-    typed = tcol is not None
-    out = {}
-    for k, (label, fields, _req) in SCHEMA.items():
-        m = map_cols(df, fields)
-        d = pd.DataFrame({f: df[c].to_numpy() if c in df.columns else np.nan for f, c in m.items()}).reindex(columns=CANON[k])
-        d["amount"], d["date"] = to_amount(d["amount"]), to_dates(d["date"])
-        d = d[d["amount"].gt(0) & d["date"].notna()].copy()
-        ids = _nid(d["id"])
-        gap = ids.isna()
-        ids[gap] = [f"AUTO-{k}-{i}" for i in range(int(gap.sum()))]
-        d["id"] = ids
-        if k in ("sales", "bills"):
-            d["due"] = to_dates(d["due"]).fillna(d["date"] + default_terms * DAY)
-            d["party"] = d["party"].fillna("Unknown")
-            out[k] = d.rename(columns={"id": "invoice_id" if k == "sales" else "bill_id", "party": "retailer" if k == "sales" else "supplier", "date": "invoice_date" if k == "sales" else "bill_date", "due": "due_date"})
-        elif k in ("cust_pay", "sup_pay"):
-            d["ref"] = _nid(d["ref"])
-            party_col = "retailer" if k == "cust_pay" else "supplier"
-            d[party_col] = "Unknown"
-            out[k] = d.rename(columns={"id": "payment_id", "ref": "invoice_id" if k == "cust_pay" else "bill_id", "date": "payment_date"})
-        else:
-            d["category"] = d["category"].fillna("Other")
-            out[k] = d.rename(columns={"id": "expense_id"})
-        log.append(("success", f"{FILES[k]}: {len(out[k]):,} rows"))
-    mapping = pd.DataFrame([("Type column", tcol or "None (wide)")], columns=["Detected as", "Your column"])
-    rel = pd.DataFrame([{"Relationship": "Normalized tables", "Linked %": 100.0}])
-    return out, log, mapping, rel
 
 
 @st.cache_data(show_spinner="Cleaning and normalising your combined file...")
@@ -428,9 +703,9 @@ def doc_state(docs, pays, o):
     d["bal"] = (d["amount"] - d["paid"]).clip(lower=0)
     p["cum"] = p.groupby("ref")["amount"].cumsum()
     p["tot"] = p["ref"].map(d.set_index("id")["amount"])
-    done = p[p["cum"] >= p["tot"] - OPEN_TOL].groupby("ref")["date"].min()
+    done = p[p["cum"] >= p["tot"] - TOL].groupby("ref")["date"].min()
     d["settled"] = pd.to_datetime(d["id"].map(done))
-    d["is_open"] = d["bal"] > OPEN_TOL
+    d["is_open"] = d["bal"] > TOL
     d["overdue"] = np.where(d["is_open"], (o - d["due"]).dt.days.clip(lower=0), 0)
     return d
 
@@ -447,8 +722,7 @@ def compute_party_priorities(data, asof):
     gmed = float(s["delay"].median()) if len(s) else 0.0
     o = inv[inv["is_open"]].assign(w=lambda x: x["bal"] * x["overdue"])
     r = o.groupby("party").agg(balance=("bal", "sum"), w=("w", "sum"), oldest=("overdue", "max"), n=("id", "count")).reset_index()
-    r["overdue_days"] = r["w"] / r["balance"].replace(0, np.nan)
-    r["overdue_days"] = r["overdue_days"].fillna(0.0)
+    r["overdue_days"] = (r["w"] / r["balance"].replace(0, np.nan)).fillna(0.0)
     r["exp_delay"] = r["party"].map(dt["med"]).fillna(gmed)
     r["iqr"] = (r["party"].map(dt["q75"]) - r["party"].map(dt["q25"])).fillna(0.0)
     r["delay_days"] = np.maximum(r["overdue_days"], r["exp_delay"])
@@ -475,14 +749,139 @@ def weekly(data, asof):
     return W
 
 
+def _samples(d):
+    s = d[d["settled"].notna() & (d["due"] > d["date"])]
+    dl = (s["settled"] - s["due"]).dt.days
+    return {p: g.to_numpy() for p, g in dl.groupby(s["party"])}, (dl.to_numpy() if len(dl) else np.array([0]))
+
+
+def _spread(open_docs, by, gl, o, D):
+    out = np.zeros(D)
+    for x in open_docs.itertuples():
+        sm_ = by.get(x.party)
+        sm_ = sm_ if sm_ is not None and len(sm_) >= 3 else gl
+        off = ((x.due - o).days + sm_).astype(int)
+        off = off[off >= 1]
+        if not len(off):
+            off = np.arange(1, 15)
+        keep = off[off <= D]
+        np.add.at(out, keep - 1, x.bal / len(off))
+    return out
+
+
+def _lag_profile(docs, pays, o):
+    p = pays[pays["date"] <= o].merge(docs[["id", "date"]].rename(columns={"id": "ref", "date": "dd"}), on="ref")
+    lag, f = (p["date"] - p["dd"]).dt.days // 7, np.zeros(HORIZON_WEEKS)
+    for k in range(HORIZON_WEEKS):
+        cut = o - 7 * (k + 1) * DAY
+        base = docs.loc[docs["date"] <= cut, "amount"].sum()
+        if base > 0:
+            f[k] = p.loc[(lag == k) & (p["dd"] <= cut), "amount"].sum() / base
+    return f
+
+
+def _new_business(docs, pays, o):
+    S = docs[(docs["date"] <= o) & (docs["date"] > o - 56 * DAY)]["amount"].sum() / 8
+    f = _lag_profile(docs, pays, o)
+    return np.repeat(np.array([S * f[:w + 1].sum() for w in range(HORIZON_WEEKS)]) / 7, 7)
+
+
+def _expenses_daily(ex, o, D):
+    out, ex = np.zeros(D), ex[ex["date"] <= o]
+    days = pd.date_range(o + DAY, periods=D)
+    for _, g in ex.groupby("category"):
+        g = g.sort_values("date")
+        if len(g) >= 3 and g["date"].diff().dt.days.median() >= 25:
+            out += (days.day == min(int(g["date"].dt.day.median()), 28)) * float(g["amount"].tail(3).median())
+        else:
+            out += g.loc[g["date"] > o - 56 * DAY, "amount"].sum() / 56
+    return out
+
+
 def origin_ctx(data, o):
     D = 7 * HORIZON_WEEKS
-    inn = float(data["cust_pay"].loc[(data["cust_pay"]["date"] <= o) & (data["cust_pay"]["date"] > o - 56 * DAY), "amount"].sum()) / 56
-    out = float((data["sup_pay"].loc[(data["sup_pay"]["date"] <= o) & (data["sup_pay"]["date"] > o - 56 * DAY), "amount"].sum()
-                 + data["expenses"].loc[(data["expenses"]["date"] <= o) & (data["expenses"]["date"] > o - 56 * DAY), "amount"].sum())) / 56
-    in_d, out_d = np.full(D, inn), np.full(D, out)
+    inv, bl = doc_state(data["sales"], data["cust_pay"], o), doc_state(data["bills"], data["sup_pay"], o)
+    (bi, gi), (bb, gb) = _samples(inv), _samples(bl)
+    in_d = _spread(inv[inv["is_open"]], bi, gi, o, D) + _new_business(data["sales"], data["cust_pay"], o)
+    out_d = _spread(bl[bl["is_open"]], bb, gb, o, D) + _new_business(data["bills"], data["sup_pay"], o) + _expenses_daily(data["expenses"], o, D)
+    ar, ap = inv[inv["is_open"]], bl[bl["is_open"]]
+    due = lambda d, h: float(d.loc[(d["due"] > o + 7 * (h - 1) * DAY) & (d["due"] <= o + 7 * h * DAY), "bal"].sum())
     w = lambda a: a.reshape(HORIZON_WEEKS, 7).sum(1)
-    return dict(in_d=in_d, out_d=out_d, a_in=w(in_d), a_out=w(out_d), a_net=w(in_d - out_d))
+    return dict(in_d=in_d, out_d=out_d, a_in=w(in_d), a_out=w(out_d), a_net=w(in_d - out_d),
+                ar_due=np.array([due(ar, h) for h in range(1, HORIZON_WEEKS + 1)]), ap_due=np.array([due(ap, h) for h in range(1, HORIZON_WEEKS + 1)]),
+                ar_late=float(ar.loc[ar["due"] <= o, "bal"].sum()), ap_late=float(ap.loc[ap["due"] <= o, "bal"].sum()))
+
+
+FC = ["h", "lag1", "lag2", "lag3", "lag4", "m4", "sd4", "m8", "in4", "out4", "a_in", "a_out", "a_net", "ar_due", "ap_due", "ar_late", "ap_late", "dom", "wom", "crosses"]
+
+
+def feat_rows(W, i, c):
+    n, o = W["net"].to_numpy()[:i + 1], W.index[i]
+    lag = lambda k: n[-k] if len(n) >= k else np.nan
+    base = dict(lag1=lag(1), lag2=lag(2), lag3=lag(3), lag4=lag(4), m4=n[-4:].mean(), sd4=n[-4:].std(), m8=n[-8:].mean(),
+                in4=W["inn"].to_numpy()[max(0, i - 3):i + 1].mean(), out4=W["out"].to_numpy()[max(0, i - 3):i + 1].mean(),
+                ar_late=c["ar_late"], ap_late=c["ap_late"], origin=i)
+    rows = []
+    for h in range(1, HORIZON_WEEKS + 1):
+        te = o + 7 * h * DAY
+        rows.append(dict(base, h=h, tidx=i + h, a_in=c["a_in"][h - 1], a_out=c["a_out"][h - 1], a_net=c["a_net"][h - 1], ar_due=c["ar_due"][h - 1],
+                         ap_due=c["ap_due"][h - 1], dom=te.day, wom=(te.day - 1) // 7, crosses=int(te.month != (te - 6 * DAY).month)))
+    return rows
+
+
+def layer_b(R, W, i):
+    tr = R[(R["origin"] < i) & (R["tidx"] <= i)]
+    if len(tr) < 40:
+        return np.full(HORIZON_WEEKS, np.nan)
+    y = W["net"].to_numpy()[tr["tidx"].to_numpy()]
+    sc = max(float(np.abs(y).mean()), 1.0)
+    mdl = HistGradientBoostingRegressor(max_depth=3, learning_rate=0.06, max_iter=150, min_samples_leaf=8, l2_regularization=1.0, random_state=0)
+    mdl.fit(tr[FC], y / sc)
+    return mdl.predict(R.loc[R["origin"] == i, FC]) * sc
+
+
+def _cal_x(ends):
+    return np.column_stack([(ends.month != (ends - 6 * DAY).month).astype(int), np.sin(2 * np.pi * ends.day / 30.4375), np.cos(2 * np.pi * ends.day / 30.4375)])
+
+
+def layer_c(data, W, i):
+    o, eh = W.index[i], W.index[:i + 1]
+    ends = eh.append(pd.DatetimeIndex([o + 7 * h * DAY for h in range(1, HORIZON_WEEKS + 1)]))
+    y = W["net"].to_numpy()[:i + 1]
+    sc = max(float(np.abs(y).mean()), 1.0)
+    due = lambda docs: np.array([docs.loc[(docs["date"] <= o) & (docs["due"] > e - 7 * DAY) & (docs["due"] <= e), "amount"].sum() for e in ends])
+    X = np.column_stack([_cal_x(ends), due(data["sales"]) / sc, due(data["bills"]) / sc])
+    try:
+        if sm is None or len(y) < 10:
+            raise RuntimeError
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = sm.tsa.SARIMAX(y / sc, exog=X[:i + 1], order=(1, 0, 0), trend="c", enforce_stationarity=False).fit(disp=False, maxiter=60)
+            f = np.asarray(res.forecast(HORIZON_WEEKS, exog=X[i + 1:])) * sc
+        if not np.isfinite(f).all() or np.abs(f).max() > 20 * np.abs(y).max() + 1:
+            raise RuntimeError
+        return f, True
+    except Exception:
+        means = pd.Series(y).groupby((eh.day - 1) // 7).mean()
+        return np.array([means.get((e.day - 1) // 7, y.mean()) for e in ends[i + 1:]]), False
+
+
+def _weights(hist):
+    w = {}
+    for k in "ABC":
+        e = (hist["y"] - hist[k]).abs().dropna() if len(hist) else []
+        if len(e) >= 5:
+            w[k] = 1 / (float(np.mean(e)) + 1.0)
+    return w
+
+
+def _blend(comp, w):
+    num, den = np.zeros(HORIZON_WEEKS), np.zeros(HORIZON_WEEKS)
+    for k, v in comp.items():
+        ok, wk = np.isfinite(v), (w.get(k, 0.0) if w else 1.0)
+        num += np.where(ok, v, 0) * wk
+        den += ok * wk
+    return np.where(den > 0, num / np.maximum(den, 1e-9), comp["A"])
 
 
 @st.cache_data(show_spinner="Running the unified forecast engine...")
@@ -490,24 +889,45 @@ def run_unified_engine(data, asof, opening, buffer):
     asof = pd.Timestamp(asof).normalize()
     W = weekly(data, asof)
     N = len(W)
-    c0 = origin_ctx(data, asof)
-    net = W["net"].to_numpy()
-    E = np.full(HORIZON_WEEKS, float(np.tail(net, 4).mean()) if hasattr(np, "tail") else float(net[-4:].mean()))
-    recs = []
-    for i in range(4, N - 1):
-        for h in range(1, min(HORIZON_WEEKS, N - 1 - i) + 1):
-            recs.append(dict(i=i, h=h, tidx=i + h, y=net[i + h], A=c0["a_net"][h - 1], B=E[h - 1], C=E[h - 1], E=E[h - 1]))
+    C = {i: origin_ctx(data, W.index[i]) for i in range(4, N)}
+    R = pd.DataFrame([r for i in C for r in feat_rows(W, i, C[i])])
+    recs, final, net = [], None, W["net"].to_numpy()
+    for i in range(8, N):
+        comp = {"A": C[i]["a_net"], "B": layer_b(R, W, i)}
+        comp["C"], ok_c = layer_c(data, W, i)
+        hist = pd.DataFrame(recs, columns=["i", "h", "tidx", "y", "A", "B", "C", "E"])
+        w = _weights(hist[hist["tidx"] <= i])
+        E = _blend(comp, w)
+        if i < N - 1:
+            recs += [dict(i=i, h=h, tidx=i + h, y=net[i + h], A=comp["A"][h - 1], B=comp["B"][h - 1], C=comp["C"][h - 1], E=E[h - 1])
+                     for h in range(1, min(HORIZON_WEEKS, N - 1 - i) + 1)]
+        else:
+            final = (comp, w, E, ok_c)
+    if final is None:
+        c0 = C[max(C.keys())]
+        E = c0["a_net"]
+        comp = {"A": E, "B": E, "C": E}
+        w, ok_c = {}, False
+    else:
+        comp, w, E, ok_c = final
     oof = pd.DataFrame(recs)
-    err = (oof["y"] - oof["E"]).to_numpy() if len(oof) else np.array([0.0])
+    err = (oof["y"] - oof["E"]).to_numpy() if len(oof) else np.array([])
+    bucket = lambda h: 0 if h <= 2 else 1 if h <= 4 else 2 if h <= 8 else 3
     rng = np.random.default_rng(0)
-    sims = rng.choice(err, size=(2000, HORIZON_WEEKS)) if len(err) else np.zeros((2000, HORIZON_WEEKS))
+    sims = np.zeros((2000, HORIZON_WEEKS))
+    for h in range(1, HORIZON_WEEKS + 1):
+        pool = oof.loc[oof["h"].map(bucket) == bucket(h), "y"] - oof.loc[oof["h"].map(bucket) == bucket(h), "E"] if len(oof) else pd.Series(dtype=float)
+        pool = pool.to_numpy() if len(pool) >= 6 else err
+        sims[:, h - 1] = rng.choice(pool, 2000) if len(pool) else 0.0
     dates = pd.DatetimeIndex([asof + 7 * h * DAY for h in range(1, HORIZON_WEEKS + 1)])
+    c0 = C[N - 1]
     metrics = None
     if len(oof):
         e = np.abs(err)
-        metrics = dict(mae=float(e.mean()), rmse=float(np.sqrt((err ** 2).mean())), smape=float(100 * np.mean(2 * e / (np.abs(oof["y"]) + np.abs(oof["E"]) + 1.0))), n=int(len(oof)), origins=int(oof["i"].nunique()))
+        metrics = dict(mae=float(e.mean()), rmse=float(np.sqrt((err ** 2).mean())), smape=float(100 * np.mean(2 * e / (np.abs(oof["y"]) + np.abs(oof["E"]) + 1.0))),
+                       n=int(len(oof)), origins=int(oof["i"].nunique()))
     return dict(asof=asof, opening=float(opening), dates=dates, net=E, sims=sims, a_in=c0["a_in"], a_out=c0["a_out"], a_net=c0["a_net"],
-                in_d=c0["in_d"], out_d=c0["out_d"], oof=oof, metrics=metrics, weights={"A": 1.0, "B": 1.0, "C": 1.0}, comp={"A": c0["a_net"], "B": E, "C": E}, sarimax_ok=False, weeks=N,
+                in_d=c0["in_d"], out_d=c0["out_d"], oof=oof, metrics=metrics, weights=w, comp=comp, sarimax_ok=ok_c, weeks=N,
                 turnover=float((W["inn"] + W["out"]).tail(8).mean()))
 
 
@@ -538,7 +958,8 @@ def forecast_views(base, opening, buffer, known):
     x, xw = np.arange(1, 7 * HORIZON_WEEKS + 1), np.arange(0, HORIZON_WEEKS + 1) * 7
     lo, hi = np.interp(x, xw, np.r_[0.0, p10 - cash]), np.interp(x, xw, np.r_[0.0, p90 - cash])
     pr = np.interp(x, xw, np.r_[float(op < buffer), prob])
-    daily = pd.DataFrame({"Date": [base["asof"] + int(d) * DAY for d in x], "Inflows": din, "Outflows": dout, "Net": din - dout, "Closing cash": dcl, "P10": dcl + lo, "P90": dcl + hi, "Chance %": 100 * pr})
+    daily = pd.DataFrame({"Date": [base["asof"] + int(d) * DAY for d in x], "Inflows": din, "Outflows": dout, "Net": din - dout,
+                          "Closing cash": dcl, "P10": dcl + lo, "P90": dcl + hi, "Chance %": 100 * pr})
     mt = base["metrics"]
     r.update(opening=op, inflow=inflow, outflow=outflow, net=net, cash=cash, p10=p10, p90=p90, prob=prob, daily=daily,
              acc=None if mt is None else max(0.0, 100 * (1 - mt["mae"] / max(base["turnover"], 1.0))))
@@ -547,15 +968,41 @@ def forecast_views(base, opening, buffer, known):
 
 def engine_frames(res, threshold):
     lab = [f"W{i}" for i in range(1, HORIZON_WEEKS + 1)]
-    fc = pd.DataFrame({"Week": lab, "Week start": res["dates"] - 6 * DAY, "Total inflows": res["inflow"], "Total outflows": res["outflow"], "Net cash flow": res["net"], "Closing cash": res["cash"], "Shortage?": res["cash"] < threshold})
-    path = pd.DataFrame({"Week": lab, "Inflow": res["inflow"], "Outflow": res["outflow"], "Net": res["net"], "Closing": res["cash"], "P10": res["p10"], "P90": res["p90"], "Chance": 100 * res["prob"]})
+    fc = pd.DataFrame({"Week": lab, "Week start": res["dates"] - 6 * DAY, "Total inflows": res["inflow"], "Total outflows": res["outflow"],
+                       "Net cash flow": res["net"], "Closing cash": res["cash"], "Shortage?": res["cash"] < threshold})
+    path = pd.DataFrame({"Week": lab, "Inflow": res["inflow"], "Outflow": res["outflow"], "Net": res["net"], "Closing": res["cash"],
+                         "P10": res["p10"], "P90": res["p90"], "Chance": 100 * res["prob"]})
     oof, rows = res["oof"], []
     for name, lo, hi in (("Weeks 1-2 ahead", 1, 2), ("Weeks 3-4 ahead", 3, 4), ("Weeks 5-8 ahead", 5, 8), ("Weeks 9-13 ahead", 9, 13)):
         g = oof[(oof["h"] >= lo) & (oof["h"] <= hi)] if len(oof) else oof
         if len(g):
             mae = float((g["y"] - g["E"]).abs().mean())
             rows.append({"Model": name, "Accuracy %": max(0.0, 100 * (1 - mae / max(res["turnover"], 1.0))), "Avg weekly miss": mae, "Tests": len(g)})
-    return dict(best="Unified engine", acc=res["acc"], tbl=pd.DataFrame(rows, columns=["Model", "Accuracy %", "Avg weekly miss", "Tests"]), path=path, fc=fc, dd=res["daily"], detail=oof, metrics=res["metrics"])
+    return dict(best="Unified engine", acc=res["acc"], tbl=pd.DataFrame(rows, columns=["Model", "Accuracy %", "Avg weekly miss", "Tests"]),
+                path=path, fc=fc, dd=res["daily"], detail=oof, metrics=res["metrics"])
+
+
+def trust_level(res, months):
+    mt, acc, pts, why = res["metrics"], res["acc"], 0, []
+    if months >= 12:
+        pts += 1
+        why.append(f"Good: {months:.0f} months of history.")
+    else:
+        why.append(f"Limited history: {months:.1f} months. 12 months or more is better.")
+    if mt is None:
+        why.append("Walk-forward validation could not run yet.")
+    else:
+        if acc >= 70:
+            pts += 1
+            why.append(f"Good: walk-forward accuracy {acc:.0f}%.")
+        else:
+            why.append(f"Walk-forward accuracy is {acc:.0f}%.")
+        if mt["n"] >= 60:
+            pts += 1
+            why.append(f"Good: {mt['n']} out-of-fold test forecasts.")
+        else:
+            why.append(f"Only {mt['n']} out-of-fold test forecasts.")
+    return ("High" if pts >= 3 else "Medium" if pts == 2 else "Low"), why
 
 
 def plan_actions(m, fc, path, threshold, cur):
@@ -567,55 +1014,70 @@ def plan_actions(m, fc, path, threshold, cur):
     first = fc.loc[int(short.argmax()), "Week start"] if short.any() else None
     inv = m["inv"]
     od = inv[inv["is_open"] & (inv["days_overdue"] > 0)]
-    coll = (od.groupby("party").agg(Overdue=("balance", "sum"), Invoices=("doc_id", "count"), Oldest=("days_overdue", "max")).reset_index().rename(columns={"party": "Retailer", "Oldest": "Oldest (days late)"}))
+    coll = (od.groupby("party").agg(Overdue=("balance", "sum"), Invoices=("doc_id", "count"), Oldest=("days_overdue", "max"))
+            .reset_index().rename(columns={"party": "Retailer", "Oldest": "Oldest (days late)"}))
     coll = coll.sort_values("Overdue", ascending=False).reset_index(drop=True)
     coll["Cash if collected (running total)"] = coll["Overdue"].cumsum()
     coll["Shortfall covered %"] = (100 * coll["Cash if collected (running total)"] / need).clip(upper=100) if need > 0 else np.nan
-    defer = pd.DataFrame(columns=["Supplier", "Bill", "Due date", "Amount", "Delay payment by (days)", "New payment date"])
+    rows, left = [], need
+    if need > 0:
+        i0 = int(short.argmax())
+        end = fc.loc[i0, "Week start"] + pd.Timedelta(days=6)
+        rec = next((j for j in range(i0 + 1, len(fc)) if not short[j]), None)
+        target = fc.loc[rec, "Week start"] if rec is not None else end + pd.Timedelta(days=14)
+        for b in m["open_bills"][m["open_bills"]["due_date"] <= end].sort_values("balance", ascending=False).itertuples():
+            if left <= 0:
+                break
+            start = max(b.due_date, asof)
+            days = int(np.clip((target - start).days, 1, 45))
+            rows.append({"Supplier": b.party, "Bill": b.doc_id, "Due date": b.due_date, "Amount": b.balance,
+                         "Delay payment by (days)": days, "New payment date": start + pd.Timedelta(days=days)})
+            left -= b.balance
+    defer = pd.DataFrame(rows, columns=["Supplier", "Bill", "Due date", "Amount", "Delay payment by (days)", "New payment date"])
     text = f"[Action plan] Need {need:,.0f} {cur} (bad case {safe:,.0f})."
     return dict(need=need, safe=safe, first=first, collect=coll, defer=defer, text=text)
 
 
 # =====================================================================
-# 4. SAMPLE DATA, AI, REPORT, BRANDING & VISUALS
+# 4. SAMPLE DATA, AI, REPORT, MACRO & VISUALS
 # =====================================================================
 def make_sample(today):
     rng = np.random.default_rng(42)
     today = pd.Timestamp(today).normalize()
     start = today - pd.Timedelta(days=182)
     day = lambda n: pd.Timedelta(days=int(n))
-    names = [f"Retailer {i+1}" for i in range(12)]
+    names = [f"Retailer {i + 1}" for i in range(15)]
     inv, cpay = [], []
-    for i, name in enumerate(names):
+    for name in names:
         for wk in range(26):
             if rng.random() > 0.5:
                 continue
             d = start + day(7 * wk + rng.integers(0, 7))
             if d > today:
                 continue
-            amt = float(round(rng.uniform(120000, 650000), -2))
-            iid = f"INV-{len(inv)+1:04d}"
+            amt = float(round(rng.uniform(150000, 650000), -2))
+            iid = f"INV-{len(inv) + 1:04d}"
             due = d + day(30)
             inv.append((iid, name, d, due, amt))
-            pdate = due + day(rng.integers(-2, 22))
+            pdate = due + day(rng.integers(-2, 25))
             if pdate <= today:
-                cpay.append((f"RCP-{len(cpay)+1:04d}", iid, name, pdate, amt))
+                cpay.append((f"RCP-{len(cpay) + 1:04d}", iid, name, pdate, amt))
     bills, spay = [], []
-    for i in range(4):
-        name = f"Supplier {i+1}"
+    for i in range(5):
+        name = f"Supplier {i + 1}"
         for wk in range(26):
-            if rng.random() > 0.7:
+            if rng.random() > 0.75:
                 continue
             d = start + day(7 * wk + rng.integers(0, 7))
             if d > today:
                 continue
-            amt = float(round(rng.uniform(300000, 950000), -3))
-            bid = f"BILL-{len(bills)+1:04d}"
+            amt = float(round(rng.uniform(350000, 950000), -3))
+            bid = f"BILL-{len(bills) + 1:04d}"
             due = d + day(30)
             bills.append((bid, name, d, due, amt))
             pdate = due + day(rng.integers(0, 8))
             if pdate <= today:
-                spay.append((f"SPY-{len(spay)+1:04d}", bid, name, pdate, amt))
+                spay.append((f"SPY-{len(spay) + 1:04d}", bid, name, pdate, amt))
     exp = [(f"EXP-{k:04d}", "Operations", start + day(k * 7), 180000.0) for k in range(26) if start + day(k * 7) <= today]
     mk = lambda rows, cols: pd.DataFrame(rows, columns=cols)
     return {
@@ -629,7 +1091,9 @@ def make_sample(today):
 
 def load_sample():
     today = date.today()
-    st.session_state.update(sample=make_sample(today), synthetic=True, confirmed=True, asof=today, chat=[], opening_cash=2_000_000.0, min_cash=1_000_000.0, known_df=empty_known(), biz_name="Demo Distributors (SYNTHETIC)", currency="PKR")
+    st.session_state.update(sample=make_sample(today), synthetic=True, confirmed=True, asof=today, chat=[],
+                            opening_cash=2_000_000.0, min_cash=1_000_000.0, known_df=empty_known(),
+                            biz_name="Demo Distributors (SYNTHETIC)", currency="PKR")
 
 
 def clear_sample():
@@ -648,7 +1112,8 @@ def ask_groq(system_prompt, messages, api_key, max_tokens=700):
         r = requests.post(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"model": GROQ_MODEL, "temperature": 0.2, "max_tokens": max_tokens, "messages": [{"role": "system", "content": system_prompt}] + messages},
+            json={"model": GROQ_MODEL, "temperature": 0.2, "max_tokens": max_tokens,
+                  "messages": [{"role": "system", "content": system_prompt}] + messages},
             timeout=60,
         )
         if r.status_code != 200:
@@ -678,8 +1143,11 @@ def tidy(df):
 
 def build_report(c):
     m, ml, r, p = c["m"], c["ml"], c["m"]["rec"], c["m"]["pay"]
-    rows = [("Business", c["biz"]), ("Currency", c["cur"]), ("Opening cash", c["opening"]), ("Minimum cash", c["threshold"]), ("Receivables outstanding", r["outstanding"]), ("Payables outstanding", p["outstanding"])]
-    sheets = {"Summary": pd.DataFrame(rows + [("Note", DISCLAIMER)], columns=["Item", "Value"]), "Collect first": tidy(c["act"]["collect"]), "Receivables": tidy(inv_view(m["open_inv"])), "Payables": tidy(bill_view(m["open_bills"]))}
+    rows = [("Business", c["biz"]), ("Currency", c["cur"]), ("Opening cash", c["opening"]), ("Minimum cash", c["threshold"]),
+            ("Receivables outstanding", r["outstanding"]), ("Payables outstanding", p["outstanding"])]
+    sheets = {"Summary": pd.DataFrame(rows + [("Note", DISCLAIMER)], columns=["Item", "Value"]),
+              "Collect first": tidy(c["act"]["collect"]), "Delay bills": tidy(c["act"]["defer"]),
+              "Receivables": tidy(inv_view(m["open_inv"])), "Payables": tidy(bill_view(m["open_bills"]))}
     if ml is not None:
         sheets["Forecast 13 weeks"] = tidy(ml["path"])
         sheets["Forecast 28 days"] = tidy(c["dd"])
@@ -739,23 +1207,57 @@ def callout(kind, title, body):
     st.markdown(f'<div class="callout {kind}"><div class="c-ico">!</div><div><div class="c-title">{title}</div><div class="c-body">{body}</div></div></div>', unsafe_allow_html=True)
 
 
+NEG_WORDS = ["inflation", "devalu", "hike", "surge", "shortage", "strike", "flood", "default", "tax", "crisis", "deficit"]
+POS_WORDS = ["cut", "decline", "eases", "drops", "surplus", "relief", "growth", "reserves", "improves", "rebound"]
+NEWS_FEEDS = [
+    ("Dawn Business", "https://www.dawn.com/feeds/business"),
+    ("Business Recorder", "https://www.brecorder.com/feeds/latest-news"),
+    ("Express Tribune", "https://tribune.com.pk/feed/business"),
+]
+
+
 @st.cache_data(ttl=3600, show_spinner="Reading macro signals...")
 def get_macro():
     o = dict(cpi=None, cpi_yr="", gdp=None, gdp_yr="", dep=None, usd=None, news=[], neg_share=50.0, notes=[])
     try:
+        j = requests.get("https://api.worldbank.org/v2/country/PAK/indicator/FP.CPI.TOTL.ZG?format=json&per_page=4", timeout=8).json()
+        vals = [(x["date"], float(x["value"])) for x in j[1] if x["value"] is not None]
+        if vals:
+            o["cpi_yr"], o["cpi"] = vals[0]
+    except Exception:
+        o["notes"].append("World Bank CPI not reachable")
+    try:
         o["usd"] = float(requests.get("https://open.er-api.com/v6/latest/USD", timeout=8).json()["rates"]["PKR"])
     except Exception:
         o["notes"].append("Live FX feed not reachable")
+    neg = pos = 0
+    for src, url in NEWS_FEEDS:
+        try:
+            root = ET.fromstring(requests.get(url, timeout=8, headers={"User-Agent": "Mozilla/5.0"}).content)
+            for it in list(root.iter("item"))[:8]:
+                t = (it.findtext("title") or "").strip()
+                low = t.lower()
+                n_, p_ = sum(w in low for w in NEG_WORDS), sum(w in low for w in POS_WORDS)
+                tag = "Pressure" if n_ > p_ else ("Relief" if p_ > n_ else "Neutral")
+                neg, pos = neg + (tag == "Pressure"), pos + (tag == "Relief")
+                o["news"].append(dict(Source=src, Headline=t, Signal=tag))
+        except Exception:
+            o["notes"].append(f"{src} feed not reachable")
+    if neg + pos:
+        o["neg_share"] = 100.0 * neg / (neg + pos)
     return o
 
 
 def macro_stress(mc, cpi_override=0.0):
     cpi = cpi_override if cpi_override > 0 else mc["cpi"]
-    return (min(max(cpi or 0, 0) / 30, 1) * 0.4 + 0.3 * 0.2), cpi
+    c1 = min(max(cpi or 0, 0) / 30, 1)
+    c3 = mc["neg_share"] / 100 if mc["news"] else 0.0
+    return 0.6 * c1 + 0.4 * c3, cpi
 
 
 def _lay(fig, h=290, **kw):
-    fig.update_layout(template="none", height=h, margin=dict(l=46, r=10, t=26, b=30), paper_bgcolor="#ffffff", plot_bgcolor="#ffffff", font=dict(family="HK Modular, Horizon, Papa Peter, Inter, sans-serif", size=11.5, color=INK))
+    fig.update_layout(template="none", height=h, margin=dict(l=46, r=10, t=26, b=30), paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
+                      font=dict(family="HK Modular, Horizon, Papa Peter, Inter, sans-serif", size=11.5, color=INK))
     fig.update_layout(**kw)
     return fig
 
@@ -775,7 +1277,7 @@ def build_visuals(res, prio, buffer):
     lab = [f"{d:%d %b}" for d in res["dates"]]
     s_ = go.Figure([go.Bar(x=lab, y=res["inflow"], name="In", marker_color=TEAL), go.Bar(x=lab, y=-res["outflow"], name="Out", marker_color=CORAL)])
     v["stress"] = _lay(s_, 290, barmode="relative", title=dict(text="Weekly inflow vs outflow"))
-    v["heat"] = _lay(go.Figure(go.Bar(x=[f"{d:%d %b}" for d in res["dd"]["Date"].head(28)], y=res["dd"]["Net"].head(28), marker_color=TEAL)), 260, title=dict(text="Next 28 days net cash"))
+    v["heat"] = _lay(go.Figure(go.Bar(x=[f"{d:%d %b}" for d in res["daily"]["Date"].head(28)], y=res["daily"]["Net"].head(28), marker_color=TEAL)), 260, title=dict(text="Next 28 days net cash"))
     return v
 
 
@@ -785,18 +1287,25 @@ def render_roman_urdu_summary(cur, opening, months, gated, prio, res, threshold)
     top_ret = prio["ret"]["party"].iloc[0] if len(prio["ret"]) else "koi retailer nahi"
     top_sup = prio["sup"]["party"].iloc[0] if len(prio["sup"]) else "koi supplier nahi"
     if gated or res is None:
-        fc_part = f"Abhi data ka doraniya {months:.1f} mahine hai, is liye 13 hafton ki ML forecast band hai, lekin aap apne baqaya balances ke mutabiq fauran vasooli aur adaiyan plan kar sakte hain."
+        fc_part = (
+            f"Abhi aapke record ka doraniya {months:.1f} mahine hai, is liye 13 hafton ki ML forecast filhal band hai, "
+            f"lekin aap mojooda overdue invoices aur bills ki buniyad par fauran cash collection aur payment priorities set kar sakte hain."
+        )
     else:
         low_cash = float(res["cash"].min())
         low_wk = res["dates"][int(np.argmin(res["cash"]))].strftime("%d %b %Y")
         short_wks = int((res["cash"] < threshold).sum())
-        gap_msg = (f"aur {short_wks} hafton mein cash aapki minimum limit ({cur} {threshold:,.0f}) se neeche ja sakta hai, is liye pehle vasooli tez karein ya zaroorat par supplier bills mein thori mohlat lein."
-                   if short_wks else f"aur poore 13 hafton mein cash aapki minimum limit ({cur} {threshold:,.0f}) se upar rehne ki umeed hai.")
+        gap_msg = (
+            f"aur {short_wks} hafton mein cash aapki minimum limit ({cur} {threshold:,.0f}) se neeche ja sakta hai, "
+            f"is liye sab se pehle overdue receivables ki vasooli tez karein ya zaroorat par supplier bills mein thori mohlat lein."
+            if short_wks else
+            f"aur poore 13 hafton mein cash aapki minimum limit ({cur} {threshold:,.0f}) se upar rehne ki umeed hai."
+        )
         fc_part = f"Agle 13 hafton ke forecast ke mutabiq sab se kam cash {cur} {low_cash:,.0f} ({low_wk} ke qareeb) mutawaqqe hai, {gap_msg}"
     para = (
-        f"Aapke business ka mojooda cash balance {cur} {opening:,.0f} hai jabke retailers se kul {cur} {r_out:,.0f} aana baqi hai "
-        f"aur suppliers ko kul {cur} {p_out:,.0f} dena baqi hai. Faisla sazi ke liye sab se pehle {top_ret} se raqam vasool karne par "
-        f"tawajuh dein taa ke cash flow behtar rahe, aur {top_sup} ke واجبات ko due dates ke hisab se tartib dein. {fc_part}"
+        f"Aapke business ka mojooda opening cash balance {cur} {opening:,.0f} hai jabke retailers se kul {cur} {r_out:,.0f} aana baqi hai "
+        f"aur suppliers ko kul {cur} {p_out:,.0f} dena baqi hai. Behtar faisla sazi ke liye sab se pehle {top_ret} se raqam vasool karne par "
+        f"tawajuh dein taa ke liquidity mazboot rahe, aur {top_sup} ke واجبات ko due dates ke hisab se tartib dein. {fc_part}"
     )
     return f'<div class="sum"><b>Executive Summary (Roman Urdu)</b><p>{htmllib.escape(para)}</p></div>'
 
@@ -807,8 +1316,8 @@ def build_context(c):
 
 
 def dash_html(c):
-    m, ml, cur, thr, op = c["m"], c["ml"], c["cur"], c["threshold"], c["opening"]
-    path, dd = ml["path"], c["dd"]
+    ml, cur, thr, op = c["ml"], c["cur"], c["threshold"], c["opening"]
+    path = ml["path"]
     weeks = [f"{d:%d %b}" for d in c["fc"]["Week start"]]
     fig = go.Figure()
     fig.add_scatter(x=weeks, y=path["Closing"], mode="lines+markers", name="Expected cash", line=dict(color=TEAL, width=2.5))
@@ -850,7 +1359,7 @@ html, body, [class*="css"] {
 .cf-wordmark { font-size:1.35rem; font-weight:800; line-height:1.1; }
 .cf-wm-dark { color:#064e4b; } .cf-wm-teal { color:#0d9488; }
 .cf-tagline { font-size:0.82rem; color:#2b474b; }
-.cf-badge { font-size:0.7rem; font-weight:700; color:#064e4b; background:#e3f3f1; border:1px solid #a8d8d2; padding:4px 10px; border-radius:4px; }
+.cf-badge { font-size:0.7rem; font-weight:700; color:#064e4b; background:#e3f3f1; border:1px solid #a8d8d2; padding:4px 10px; border-radius:4px; white-space:nowrap; }
 .plain-steps { font-size:0.95rem; font-weight:600; color:#082326; margin:4px 0 10px 0; }
 .var-hint { font-size:0.75rem; color:#3c575b; margin:-4px 0 6px 0; line-height:1.35; }
 
@@ -878,7 +1387,10 @@ div[data-testid="stFileUploaderDropzone"] button {
 </style>
 """, unsafe_allow_html=True)
 
-for k, v in {"biz_name": "My Distributor", "currency": "PKR", "opening_cash": 0.0, "min_cash": 0.0, "asof": date.today(), "synthetic": False, "sample": None, "chat": [], "confirmed": False, "known_df": empty_known()}.items():
+for k, v in {
+    "biz_name": "My Distributor", "currency": "PKR", "opening_cash": 0.0, "min_cash": 0.0,
+    "asof": date.today(), "synthetic": False, "sample": None, "chat": [], "confirmed": False, "known_df": empty_known(),
+}.items():
     st.session_state.setdefault(k, v)
 
 with st.sidebar:
@@ -1028,10 +1540,17 @@ with tab_fc:
     if gated:
         st.warning(GATE_MSG)
     else:
+        lvl, why = trust_level(res, months)
+        callout("info", f"Forecast trust: {lvl}", " ".join(why))
         st.plotly_chart(vis["forecast"], use_container_width=True)
+        a, b = st.columns(2)
+        a.plotly_chart(vis["heat"], use_container_width=True)
+        b.plotly_chart(vis["stress"], use_container_width=True)
         show(ml["path"], money=["Inflow", "Outflow", "Net", "Closing", "P10", "P90"])
 
 with tab_act:
+    if len(act["defer"]):
+        show(act["defer"], money=["Amount"])
     show(act["collect"], money=["Overdue", "Cash if collected (running total)"])
     if len(act["collect"]):
         who = st.selectbox("Retailer", act["collect"]["Retailer"].tolist())
@@ -1042,7 +1561,9 @@ with tab_act:
 
 with tab_mac:
     st.metric("USD / PKR", "n/a" if mc["usd"] is None else f"{mc['usd']:,.1f}")
-    st.caption(f"Macro stress: {stress*100:.0f}%")
+    st.caption(f"Macro stress: {stress * 100:.0f}%")
+    if mc["news"]:
+        show(pd.DataFrame(mc["news"]))
 
 with tab_ai:
     key = get_api_key()

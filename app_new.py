@@ -1,5 +1,5 @@
 """
-CashFlow AI  (hackathon MVP, single file)
+CashFlow AI  (hackathon MVP, single file — Swiss Private-Banking UI Edition)
 
 Know when your money will arrive, when your payments are due,
 and when your business may run short of cash.
@@ -52,7 +52,6 @@ BUCKETS = ["Not yet due", "1-30 days", "31-60 days", "61-90 days", "90+ days"]
 DISCLAIMER = ("Accuracy is measured by back-testing the model on your own history (see the Forecast tab). "
               "Treat the forecast as a decision-support estimate, not a guarantee.")
 
-# Required columns for each of the five datasets
 SCHEMAS = {
     "sales": dict(label="Sales invoices", id="invoice_id",
                   cols=["invoice_id", "retailer", "invoice_date", "due_date", "amount"],
@@ -71,8 +70,6 @@ SCHEMAS = {
                      dates=["date"]),
 }
 
-# What-if scenarios: only the changed settings are listed
-
 
 # =====================================================================
 # 2. DATA VALIDATION
@@ -84,14 +81,12 @@ def clean_table(key, raw):
     df = raw.copy()
     df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
 
-    # 1) mandatory columns
     missing = [c for c in sch["cols"] if c not in df.columns]
     if missing:
         return None, [("error", f"{label}: missing required column(s): {', '.join(missing)}. "
                                 f"Please add them and upload again.")]
     df = df[sch["cols"]].dropna(how="all").copy()
 
-    # tidy text columns
     for c in [c for c in sch["cols"] if c not in sch["dates"] + ["amount"]]:
         df[c] = df[c].astype(str).str.strip().replace({"": np.nan, "nan": np.nan, "None": np.nan, "NaT": np.nan})
 
@@ -102,19 +97,14 @@ def clean_table(key, raw):
             msgs.append(("warning", f"{label}: {n} row(s) removed {why}."))
             df = df[~mask].copy()
 
-    # 2) missing values
     drop(df.isna().any(axis=1), "because a mandatory value is missing")
-    # 3) invalid dates
     for c in sch["dates"]:
         df[c] = pd.to_datetime(df[c], errors="coerce").dt.normalize()
     drop(df[sch["dates"]].isna().any(axis=1), "because a date is invalid (please use YYYY-MM-DD)")
-    # 4) invalid amounts
     df["amount"] = pd.to_numeric(df["amount"].astype(str).str.replace(",", "", regex=False), errors="coerce")
     drop(df["amount"].isna() | (df["amount"] <= 0), "because the amount is not a positive number")
-    # 5) duplicate IDs
     drop(df.duplicated(subset=[sch["id"]], keep="first"),
          f"because {sch['id']} is duplicated (first occurrence kept)")
-    # 6) due date before document date (kept, but flagged)
     if "due_date" in sch["dates"]:
         first_date = sch["dates"][0]
         n = int((df["due_date"] < df[first_date]).sum())
@@ -155,24 +145,15 @@ def doc_status(docs, pays, asof):
     raw_bal = d["amount"] - d["paid"]
     d["overpaid"] = (-raw_bal).clip(lower=0).round(2)
     d["balance"] = raw_bal.clip(lower=0).round(2)
-    # date on which cumulative payments first covered the full amount
     p["cum"] = p.groupby("doc_id")["amount"].cumsum()
     p = p.merge(d[["doc_id", "amount"]].rename(columns={"amount": "doc_amt"}), on="doc_id")
     done = p[p["cum"] >= p["doc_amt"] - OPEN_TOL].groupby("doc_id")["payment_date"].min()
     d["settled_date"] = pd.to_datetime(d["doc_id"].map(done.to_dict()), errors="coerce")
     d["is_open"] = d["balance"] > OPEN_TOL
-    d["is_cash"] = d["due_date"] <= d["doc_date"]          # cash sale: due the same day
+    d["is_cash"] = d["due_date"] <= d["doc_date"]
     d["days_overdue"] = (asof - d["due_date"]).dt.days.clip(lower=0).where(d["is_open"], 0).astype(int)
     d["bucket"] = pd.cut(d["days_overdue"], bins=[-1, 0, 30, 60, 90, 100000], labels=BUCKETS)
     return d
-
-
-
-
-
-
-
-
 
 
 # =====================================================================
@@ -183,7 +164,6 @@ try:
 except ImportError:
     XGBRegressor = None
 from sklearn.ensemble import HistGradientBoostingRegressor
-
 
 
 def prepare(data, as_of):
@@ -228,24 +208,6 @@ def bill_view(o):
     return d
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ERP_PRESETS = {
     "Tally Prime / ERP 9": dict(cols={"date": "date", "particulars": "party", "voucher_type": "type", "vch_type": "type", "voucher_no": "id",
                                       "vch_no": "id", "ref_no": "ref", "due_date": "due", "due_on": "due"},
@@ -287,20 +249,6 @@ def erp_prepare(files, erp):
 def empty_known():
     return pd.DataFrame({"Date": pd.Series(dtype="datetime64[ns]"), "Description": pd.Series(dtype="object"),
                          "Type": pd.Series(dtype="object"), "Amount": pd.Series(dtype="float64")})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def plan_actions(m, fc, path, threshold, cur):
@@ -376,7 +324,7 @@ def reminder_text(m, party, lang, tone, cur, biz, key=None):
 
 
 # =====================================================================
-# 4. UNIFIED FORECAST ENGINE (one source of truth)
+# 4B. UNIFIED FORECAST ENGINE (one source of truth)
 # =====================================================================
 try:
     import statsmodels.api as sm
@@ -385,34 +333,16 @@ except ImportError:
 
 
 H, TOL, MIN_MONTHS = 13, 1.0, 6.0
-
-
 GATE_MSG = "WARNING: Your data is not enough for forecasting and better results. Please upload at least 6 months of historical data."
-
-
-INK, TEAL, CORAL, GOLD, PALE = "#102a2e", "#0f766e", "#e4572e", "#e9a100", "#b7d8d3"
-
-
+INK, TEAL, CORAL, GOLD, PALE = "#082326", "#0f766e", "#b42318", "#c88200", "#b7d8d3"
 DAY = pd.Timedelta(days=1)
 
-
 _ID = ["invoice_id", "invoice_no", "invoice_number", "inv_no", "inv_id", "bill_id", "bill_no", "bill_number", "voucher_no", "doc_no", "document_no", "id", "number"]
-
-
 _PARTY = ["retailer", "customer", "customer_name", "party", "party_name", "client", "shop", "outlet", "supplier", "supplier_name", "vendor", "vendor_name", "name", "particulars"]
-
-
 _AMT = ["amount", "total", "net_amount", "invoice_amount", "bill_amount", "payment_amount", "amt", "value", "paid_amount", "debit", "credit"]
-
-
 _DUE = ["due_date", "due", "payment_due", "due_on", "maturity_date"]
-
-
 _PID = ["payment_id", "receipt_id", "receipt_no", "payment_no", "voucher_no", "txn_id", "transaction_id", "id"]
-
-
 _REF = _ID + ["ref", "reference", "against_invoice", "against_bill"]
-
 
 SCHEMA = {
     "sales": ("Sales invoices", {"id": _ID, "party": _PARTY, "date": ["invoice_date", "date", "doc_date", "voucher_date", "posting_date"], "due": _DUE, "amount": _AMT}, ["date", "amount"]),
@@ -422,7 +352,6 @@ SCHEMA = {
     "expenses": ("Operating expenses", {"id": ["expense_id", "id", "voucher_no"], "category": ["category", "head", "expense_head", "account", "ledger", "description", "particulars"],
                                         "date": ["date", "expense_date", "voucher_date"], "amount": _AMT}, ["date", "amount"]),
 }
-
 
 CANON = {"sales": ["id", "party", "date", "due", "amount"], "bills": ["id", "party", "date", "due", "amount"],
          "cust_pay": ["id", "ref", "date", "amount"], "sup_pay": ["id", "ref", "date", "amount"], "expenses": ["id", "category", "date", "amount"]}
@@ -600,7 +529,6 @@ def _samples(d):
 
 
 def _spread(open_docs, by, gl, o, D):
-    """Layer A: each open document is spread over that party's own historical delay distribution (conditional on being still unpaid)."""
     out = np.zeros(D)
     for x in open_docs.itertuples():
         sm_ = by.get(x.party)
@@ -636,7 +564,7 @@ def _expenses_daily(ex, o, D):
     days = pd.date_range(o + DAY, periods=D)
     for _, g in ex.groupby("category"):
         g = g.sort_values("date")
-        if len(g) >= 3 and g["date"].diff().dt.days.median() >= 25:       # fixed monthly obligation (rent, salaries, taxes)
+        if len(g) >= 3 and g["date"].diff().dt.days.median() >= 25:
             out += (days.day == min(int(g["date"].dt.day.median()), 28)) * float(g["amount"].tail(3).median())
         else:
             out += g.loc[g["date"] > o - 56 * DAY, "amount"].sum() / 56
@@ -644,7 +572,6 @@ def _expenses_daily(ex, o, D):
 
 
 def origin_ctx(data, o):
-    """Layer A at origin o: deterministic ledger flows by due date + party delay quantiles + fixed obligations + new-business run-rate."""
     D = 7 * H
     inv, bl = doc_state(data["sales"], data["cust_pay"], o), doc_state(data["bills"], data["sup_pay"], o)
     (bi, gi), (bb, gb) = _samples(inv), _samples(bl)
@@ -676,7 +603,6 @@ def feat_rows(W, i, c):
 
 
 def layer_b(R, W, i):
-    """Layer B: HistGradientBoosting on the differenced target (weekly change in cash); cash level is rebuilt by cumulative sum later."""
     tr = R[(R["origin"] < i) & (R["tidx"] <= i)]
     if len(tr) < 40:
         return np.full(H, np.nan)
@@ -692,7 +618,6 @@ def _cal_x(ends):
 
 
 def layer_c(data, W, i):
-    """Layer C: SARIMAX with month-end/cycle terms and scheduled due-date amounts as exogenous regressors; calendar decomposition fallback."""
     o, eh = W.index[i], W.index[:i + 1]
     ends = eh.append(pd.DatetimeIndex([o + 7 * h * DAY for h in range(1, H + 1)]))
     y = W["net"].to_numpy()[:i + 1]
@@ -734,7 +659,6 @@ def _blend(comp, w):
 
 @st.cache_data(show_spinner="Running the unified forecast engine and walk-forward validation...")
 def run_unified_engine(data, asof, opening, buffer):
-    """One pipeline: A (ledger) + B (ML) + C (seasonal) blended by walk-forward error; bands and shortage odds from out-of-fold residuals."""
     asof = pd.Timestamp(asof).normalize()
     W = weekly(data, asof)
     N = len(W)
@@ -774,32 +698,33 @@ def run_unified_engine(data, asof, opening, buffer):
                 turnover=float((W["inn"] + W["out"]).tail(8).mean()))
 
 
-def _lay(fig, h=340, **kw):
-    fig.update_layout(template="none", height=h, margin=dict(l=52, r=12, t=30, b=36), paper_bgcolor="#fff", plot_bgcolor="#fff",
-                      font=dict(family="Source Sans 3, Segoe UI, sans-serif", size=12, color=INK), legend=dict(orientation="h", y=1.12, x=0),
-                      xaxis=dict(automargin=True, gridcolor="#e6eeed"), yaxis=dict(automargin=True, gridcolor="#e6eeed"))
+def _lay(fig, h=290, **kw):
+    fig.update_layout(template="none", height=h, margin=dict(l=46, r=10, t=26, b=30), paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
+                      font=dict(family="Inter, Segoe UI, sans-serif", size=11, color=INK), legend=dict(orientation="h", y=1.14, x=0, font=dict(size=10.5)),
+                      xaxis=dict(automargin=True, gridcolor="#e4ecee", tickfont=dict(size=10.5, color=INK)),
+                      yaxis=dict(automargin=True, gridcolor="#e4ecee", tickfont=dict(size=10.5, color=INK)))
     fig.update_layout(**kw)
     return fig
 
 
 def _bubble(df, x, y, size, title, xt, yt, xline=None, yline=None):
-    col = {"Visit now": CORAL, "Phone follow-up": GOLD, "Watch closely": "#3d5a80", "Routine": TEAL}
+    col = {"Visit now": CORAL, "Phone follow-up": GOLD, "Watch closely": "#2b4c7e", "Routine": TEAL}
     f = go.Figure()
     for q, g in (df.groupby("quadrant") if "quadrant" in df else [("All", df)]):
         f.add_scatter(x=g[x], y=g[y], mode="markers+text", name=q, text=g["party"].str[:14], textposition="top center",
-                      marker=dict(size=g[size].clip(lower=4), sizemode="area", sizeref=2 * max(df[size].max(), 1) / 40 ** 2, color=col.get(q, TEAL), opacity=.75, line=dict(width=1, color="#fff")),
+                      marker=dict(size=g[size].clip(lower=4), sizemode="area", sizeref=2 * max(df[size].max(), 1) / 36 ** 2, color=col.get(q, TEAL), opacity=.8, line=dict(width=1, color="#fff")),
                       hovertemplate="%{text}<br>" + xt + ": %{x:.0f}<br>" + yt + ": %{y:,.0f}<extra></extra>")
     if xline is not None:
-        f.add_vline(x=xline, line_dash="dot", line_color="#7a8f8c")
+        f.add_vline(x=xline, line_dash="dot", line_color="#5c7579")
     if yline is not None:
-        f.add_hline(y=yline, line_dash="dot", line_color="#7a8f8c")
-    return _lay(f, 360, xaxis_title=xt, yaxis_title=yt, title=dict(text=title, font=dict(size=14)))
+        f.add_hline(y=yline, line_dash="dot", line_color="#5c7579")
+    return _lay(f, 300, xaxis_title=xt, yaxis_title=yt, title=dict(text=title, font=dict(size=12.5, color=INK)))
 
 
 def fig_bars(df, score, color, title):
     d = df.head(8).iloc[::-1]
-    f = go.Figure(go.Bar(y=d["party"].str[:22], x=d[score], orientation="h", marker_color=color, text=[f"{v:.0f}" for v in d[score]], textposition="outside"))
-    return _lay(f, 360, title=dict(text=title, font=dict(size=14)), xaxis_title="Priority score (0-100)", xaxis_range=[0, 115])
+    f = go.Figure(go.Bar(y=d["party"].str[:22], x=d[score], orientation="h", marker_color=color, text=[f"{v:.0f}" for v in d[score]], textposition="outside", textfont=dict(size=10.5, color=INK)))
+    return _lay(f, 300, title=dict(text=title, font=dict(size=12.5, color=INK)), xaxis_title="Priority score (0-100)", xaxis_range=[0, 115])
 
 
 def build_visuals(res, prio, buffer):
@@ -819,16 +744,16 @@ def build_visuals(res, prio, buffer):
     f = go.Figure()
     f.add_scatter(x=x, y=mk(res["p90"]), line=dict(width=0), hoverinfo="skip", showlegend=False)
     f.add_scatter(x=x, y=mk(res["p10"]), line=dict(width=0), fill="tonexty", fillcolor="rgba(15,118,110,.16)", name="80% range (P10-P90)", hoverinfo="skip")
-    f.add_scatter(x=x, y=mk(res["cash"]), mode="lines+markers", name="Projected cash", line=dict(color=TEAL, width=3), hovertemplate="%{x|%d %b}<br>Cash %{y:,.0f}<extra></extra>")
-    f.add_hline(y=0, line_color="#7a8f8c", line_width=1)
+    f.add_scatter(x=x, y=mk(res["cash"]), mode="lines+markers", name="Projected cash", line=dict(color=TEAL, width=2.5), hovertemplate="%{x|%d %b}<br>Cash %{y:,.0f}<extra></extra>")
+    f.add_hline(y=0, line_color="#5c7579", line_width=1)
     if buffer > 0:
         f.add_hline(y=buffer, line_color=CORAL, line_dash="dash", annotation_text="Minimum buffer", annotation_position="top left")
     m = res["prob"] >= 0.2
     if m.any():
         f.add_scatter(x=res["dates"][m], y=res["cash"][m], mode="markers", name="Shortage risk (20%+ chance)", customdata=res["prob"][m] * 100,
-                      marker=dict(size=14, symbol="diamond", color=np.where(res["prob"][m] >= .5, CORAL, GOLD), line=dict(width=1, color="#fff")),
+                      marker=dict(size=12, symbol="diamond", color=np.where(res["prob"][m] >= .5, CORAL, GOLD), line=dict(width=1, color="#fff")),
                       hovertemplate="%{x|%d %b}<br>Chance below buffer %{customdata:.0f}%<extra></extra>")
-    v["forecast"] = _lay(f, 380, title=dict(text="13-week cash forecast", font=dict(size=14)))
+    v["forecast"] = _lay(f, 320, title=dict(text="13-week cash forecast", font=dict(size=12.5, color=INK)))
     d = res["daily"].head(28)
     mon0 = d["Date"].iloc[0] - d["Date"].iloc[0].weekday() * DAY
     col, row = ((d["Date"] - mon0).dt.days // 7).to_numpy(), d["Date"].dt.weekday.to_numpy()
@@ -838,12 +763,12 @@ def build_visuals(res, prio, buffer):
     lim = float(np.nanmax(np.abs(z))) or 1.0
     h = go.Figure(go.Heatmap(z=z, text=t, hovertemplate="%{text}<extra></extra>", x=[f"Week of {mon0 + 7 * k * DAY:%d %b}" for k in range(z.shape[1])],
                              y=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], zmin=-lim, zmax=lim, zmid=0, xgap=3, ygap=3,
-                             colorscale=[[0, CORAL], [.5, "#f3efe6"], [1, TEAL]], colorbar=dict(thickness=10, len=.8)))
-    v["heat"] = _lay(h, 300, title=dict(text="Next 28 days: daily net cash (green surplus, red deficit)", font=dict(size=14)), yaxis=dict(autorange="reversed"))
+                             colorscale=[[0, CORAL], [.5, "#f3efe6"], [1, TEAL]], colorbar=dict(thickness=9, len=.8)))
+    v["heat"] = _lay(h, 260, title=dict(text="Next 28 days: daily net cash (green surplus, red deficit)", font=dict(size=12.5, color=INK)), yaxis=dict(autorange="reversed"))
     lab = [f"{d:%d %b}" for d in res["dates"]]
     s_ = go.Figure([go.Bar(x=lab, y=res["inflow"], name="Expected in", marker_color=TEAL), go.Bar(x=lab, y=-res["outflow"], name="Expected out", marker_color=CORAL)])
     s_.add_scatter(x=lab, y=res["net"], name="Unified net forecast", mode="lines+markers", line=dict(color=INK, width=2))
-    v["stress"] = _lay(s_, 340, barmode="relative", title=dict(text="Weekly inflow vs outflow stress", font=dict(size=14)))
+    v["stress"] = _lay(s_, 290, barmode="relative", title=dict(text="Weekly inflow vs outflow stress", font=dict(size=12.5, color=INK)))
     return v
 
 
@@ -894,7 +819,6 @@ def legacy_empty(k):
 
 
 def known_arrays(k, asof):
-    """One-off payments/receipts typed by the user, as daily arrays over the 91-day horizon."""
     kin, kout = np.zeros(7 * H), np.zeros(7 * H)
     k = k.copy()
     k["Amount"] = pd.to_numeric(k["Amount"], errors="coerce")
@@ -906,7 +830,6 @@ def known_arrays(k, asof):
 
 
 def forecast_views(base, opening, buffer, known):
-    """Cheap post-processing of the cached engine output: user's cash balance, buffer and one-off items. The model itself is not re-run."""
     r, op, E = dict(base), float(opening), base["net"]
     kin, kout = known
     wk = lambda a: a.reshape(H, 7).sum(1)
@@ -931,7 +854,6 @@ def forecast_views(base, opening, buffer, known):
 
 
 def engine_frames(res, threshold):
-    """Tables used by the dashboard, action plan and report, all taken from the one engine."""
     lab = [f"W{i}" for i in range(1, H + 1)]
     fc = pd.DataFrame({"Week": lab, "Week start": res["dates"] - 6 * DAY, "Total inflows": res["inflow"], "Total outflows": res["outflow"],
                        "Net cash flow": res["net"], "Closing cash": res["cash"], "Shortage?": res["cash"] < threshold})
@@ -973,7 +895,6 @@ def trust_level(res, months):
 
 
 def build_context(c):
-    """AI prompt context, built ONLY from calculated results."""
     m, ml, r, p = c["m"], c["ml"], c["m"]["rec"], c["m"]["pay"]
     L = [f"[Workspace] Business: {c['biz']}. Currency: {c['cur']}. As-of date: {m['asof']:%Y-%m-%d}. Opening cash: {c['opening']:,.0f}. Minimum cash: {c['threshold']:,.0f}. "
          f"Data type: {'SYNTHETIC demo data (not real)' if c['synthetic'] else 'user-uploaded data'}.",
@@ -1016,35 +937,16 @@ def build_report(c):
 
 
 def load_sample():
-    """Button callback: load synthetic demo data."""
     today = date.today()
     st.session_state.update(sample=make_sample(today), synthetic=True, confirmed=True, asof=today, chat=[], insights="",
                             opening_cash=2_000_000.0, min_cash=1_000_000.0, known_df=empty_known(),
                             biz_name="Demo Distributors (SYNTHETIC)", currency="PKR")
 
 
-
-
-
-
-
-
-
-
-# =====================================================================
-
-
-
-
-
-
-
-
 # =====================================================================
 # 5. SYNTHETIC SAMPLE DATA
 # =====================================================================
 def make_sample(today):
-    """One FICTIONAL distributor: 20 retailers, 5 suppliers, ~6 months. Synthetic - not real."""
     rng = np.random.default_rng(42)
     today = pd.Timestamp(today).normalize()
     start = today - pd.Timedelta(days=182)
@@ -1054,19 +956,19 @@ def make_sample(today):
              "Gulshan Super Store", "Khan Brothers", "Punjab Wholesale Hub", "Star Kiryana", "City Mart Demo",
              "Zamzam Traders", "Hafeez Store", "Ali Baba Mart", "Faisal Super Mart", "Pak Grocery Demo",
              "Sunrise Retail", "Malik & Sons", "Taj Kiryana", "Noman Traders (new)", "Saeed Mart (new)"]
-    prof = []   # (credit days, mean delay, delay spread, size factor)
+    prof = []
     for i in range(20):
         if i < 8:
-            prof.append((15 if i % 2 else 30, rng.uniform(0, 3), 2.5, rng.uniform(0.6, 1.6)))     # good payers
+            prof.append((15 if i % 2 else 30, rng.uniform(0, 3), 2.5, rng.uniform(0.6, 1.6)))
         elif i < 15:
-            prof.append((30, rng.uniform(8, 14), 5, rng.uniform(0.8, 1.8)))                       # average payers
+            prof.append((30, rng.uniform(8, 14), 5, rng.uniform(0.8, 1.8)))
         else:
-            prof.append((30, rng.uniform(25, 38), 9, rng.uniform(1.2, 2.2)))                      # slow payers
+            prof.append((30, rng.uniform(25, 38), 9, rng.uniform(1.2, 2.2)))
 
     inv, cpay = [], []
     for i, name in enumerate(names):
         terms, mu, sd, size = prof[i]
-        for wk in range(22 if i >= 18 else 0, 26):          # last two retailers are new customers
+        for wk in range(22 if i >= 18 else 0, 26):
             if rng.random() > 0.5:
                 continue
             d = start + day(7 * wk + rng.integers(0, 7))
@@ -1074,15 +976,15 @@ def make_sample(today):
                 continue
             amt = float(round(rng.lognormal(np.log(380000 * size), 0.35), -2))
             iid = f"INV-{len(inv) + 1:04d}"
-            if rng.random() < 0.25:                          # cash sale, paid the same day
+            if rng.random() < 0.25:
                 inv.append((iid, name, d, d, amt))
                 cpay.append((f"RCP-{len(cpay) + 1:04d}", iid, name, d, amt))
                 continue
             due = d + day(terms)
-            drift = wk * 0.9 if i in (2, 5) else 0           # two retailers getting slower over time
+            drift = wk * 0.9 if i in (2, 5) else 0
             pay_day = due + day(max(-3, round(rng.normal(mu + drift, sd))))
             inv.append((iid, name, d, due, amt))
-            if rng.random() < 0.3:                           # partial payment, balance paid later
+            if rng.random() < 0.3:
                 part = float(round(amt * rng.uniform(0.4, 0.7), -2))
                 chunks = [(pay_day, part), (pay_day + day(rng.integers(10, 30)), amt - part)]
             else:
@@ -1116,7 +1018,6 @@ def make_sample(today):
             d = start + day(7 * wk + rng.integers(0, 7))
             if d <= today:
                 add_bill(name, d, terms, float(round(rng.uniform(750000, 1000000), -3)))
-    # two large seasonal stock orders just placed -> big payments fall due in the forecast window
     add_bill("Karakoram Foods Ltd (demo)", today - day(2), 30, 5500000.0)
     add_bill("Indus Beverages Co (demo)", today - day(3), 45, 3800000.0)
 
@@ -1143,8 +1044,6 @@ def make_sample(today):
     return {"sales": mk(inv, SCHEMAS["sales"]["cols"]), "cust_pay": mk(cpay, SCHEMAS["cust_pay"]["cols"]),
             "bills": mk(bills, SCHEMAS["bills"]["cols"]), "sup_pay": mk(spay, SCHEMAS["sup_pay"]["cols"]),
             "expenses": mk(exp, SCHEMAS["expenses"]["cols"])}
-
-
 
 
 def clear_sample():
@@ -1174,7 +1073,6 @@ def get_api_key():
 
 
 def ask_groq(system_prompt, messages, api_key, max_tokens=700):
-    """Calls the free Groq API (OpenAI-compatible endpoint)."""
     try:
         r = requests.post("https://api.groq.com/openai/v1/chat/completions",
                           headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -1199,8 +1097,6 @@ def csv_text(df, n=None):
     return d.to_csv(index=False)
 
 
-
-
 # =====================================================================
 # 7. EXCEL REPORT
 # =====================================================================
@@ -1212,19 +1108,62 @@ def tidy(df):
     return d
 
 
-
-
 # =====================================================================
-# 8. STREAMLIT USER INTERFACE
+# 8. STREAMLIT USER INTERFACE & VECTOR LOGO (NO EXTERNAL IMAGE FILE)
 # =====================================================================
+def cashflow_logo_svg(size: int = 40) -> str:
+    """Pure vector SVG recreation of the 4-quadrant geometric emblem."""
+    return f"""
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="{size}" height="{size}" role="img" aria-label="CashFlow AI">
+  <defs>
+    <linearGradient id="cf-teal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#35b3a6"/>
+      <stop offset="55%" stop-color="#148078"/>
+      <stop offset="100%" stop-color="#0b4f4a"/>
+    </linearGradient>
+    <linearGradient id="cf-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5ad1c4"/>
+      <stop offset="100%" stop-color="#083b37"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#cf-teal)" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round">
+    <path d="M 92 92 L 92 22 A 78 78 0 0 0 22 92 Z" stroke="url(#cf-edge)"/>
+    <path d="M 92 70 A 28 28 0 0 0 70 92"/>
+    <path d="M 92 48 A 50 50 0 0 0 48 92"/>
+    <path d="M 108 92 L 108 22 A 78 78 0 0 1 178 92 Z" stroke="url(#cf-edge)"/>
+    <path d="M 108 70 A 28 28 0 0 1 130 92"/>
+    <path d="M 108 48 A 50 50 0 0 1 152 92"/>
+    <path d="M 92 108 L 92 178 A 78 78 0 0 1 22 108 Z" stroke="url(#cf-edge)"/>
+    <path d="M 92 130 A 28 28 0 0 1 70 108"/>
+    <path d="M 92 152 A 50 50 0 0 1 48 108"/>
+    <path d="M 108 108 L 108 178 A 78 78 0 0 0 178 108 Z" stroke="url(#cf-edge)"/>
+    <path d="M 108 130 A 28 28 0 0 0 130 108"/>
+    <path d="M 108 152 A 50 50 0 0 0 152 108"/>
+  </g>
+</svg>
+""".strip()
 
 
-
-
+def render_brand_header(subtitle="Know when your money will arrive, when your payments are due, and when your business may run short of cash."):
+    svg = cashflow_logo_svg(36)
+    st.markdown(
+        f"""
+<div class="cf-brandbar">
+  <div class="cf-brand-left">
+    <div class="cf-logo-box">{svg}</div>
+    <div>
+      <div class="cf-wordmark"><span class="cf-wm-dark">&euro;ashflow</span> <span class="cf-wm-teal">AI</span></div>
+      <div class="cf-tagline">{subtitle}</div>
+    </div>
+  </div>
+  <div class="cf-badge">SWISS TREASURY &amp; LIQUIDITY</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
 
 
 def show(df, money=(), pct=(), dec1=()):
-    """Shows a table with readable number and date formats (large HTML table)."""
     d = df.copy()
     for c in d.columns:
         if pd.api.types.is_datetime64_any_dtype(d[c]):
@@ -1249,22 +1188,14 @@ def money(x):
 
 
 def callout(kind, title, body):
-    """Large, high-contrast notice box. kind: warn | info | danger | ok."""
     ico = {"warn": "!", "info": "i", "danger": "!", "ok": "&#10003;"}[kind]
     st.markdown(f'<div class="callout {kind}"><div class="c-ico">{ico}</div><div><div class="c-title">{title}</div>'
                 f'<div class="c-body">{body}</div></div></div>', unsafe_allow_html=True)
 
 
-
-
-
-
 # =====================================================================
 # 9. MACRO SIGNALS, ONE-PICTURE DASHBOARD
 # =====================================================================
-
-
-# ---- Pakistan macro + news signals (free public sources; every source can fail safely)
 NEG_WORDS = ["inflation", "devalu", "deprecia", "hike", "surge", "shortage", "strike", "flood", "default", "tax", "levy", "duty",
              "imf", "load shedding", "crisis", "deficit", "protest", "closure", "ban", "restriction", "costlier", "increase in price"]
 POS_WORDS = ["cut", "decline", "eases", "ease", "drops", "falls", "rally", "surplus", "relief", "growth", "reserves rise",
@@ -1316,7 +1247,6 @@ def get_macro():
 
 
 def macro_stress(mc, cpi_override=0.0):
-    """0-1 stress score: 40% inflation, 30% PKR weakness, 30% share of 'pressure' headlines."""
     cpi = cpi_override if cpi_override > 0 else mc["cpi"]
     c1 = min(max(cpi, 0) / 30, 1) if cpi is not None else 0.0
     c2 = min(max(mc["dep"] or 0, 0) / 25, 1)
@@ -1324,14 +1254,13 @@ def macro_stress(mc, cpi_override=0.0):
     return 0.4 * c1 + 0.3 * c2 + 0.3 * c3, cpi
 
 
-# ---- all-in-one HTML dashboard
 try:
     from plotly.offline import get_plotlyjs_version
     PLOTLY_VER = get_plotlyjs_version()
 except Exception:
     PLOTLY_VER = "2.35.2"
 
-# ---- One Picture dashboard: money owed to you -> cash ahead -> money you owe
+
 def fm(x, cur):
     a = abs(x)
     t = f"{a / 1e6:,.2f}M" if a >= 1e6 else (f"{a / 1e3:,.0f}K" if a >= 1e3 else f"{a:,.0f}")
@@ -1339,22 +1268,23 @@ def fm(x, cur):
 
 
 DASH_CSS = """
-@import url('https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:'Source Sans 3',Segoe UI,sans-serif;background:#eef3f2;color:#102a2e;font-size:14px;padding:4px}
-h1,h3,.v{font-family:Sora,Segoe UI,sans-serif}
-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:#102a2e;color:#fff;padding:12px 16px;border-radius:10px}
-h1{font-size:18px}header small{color:#a9cfca;font-size:13px}
-button{font:700 13px 'Source Sans 3',sans-serif;border:1px solid #5f8f8a;background:transparent;color:#fff;padding:7px 16px;cursor:pointer}
-button.on{background:#e9a100;border-color:#e9a100;color:#102a2e}
-.kpis{display:grid;grid-template-columns:repeat(6,1fr);background:#fff;margin:8px 0;border-radius:10px}
-.kpi{padding:10px 14px;border-right:1px solid #dbe6e4}.kpi b{display:block;font-weight:600;color:#557175}
-.kpi .v{font-size:19px;font-weight:700}.kpi small{color:#557175}.bad .v{color:#c23f1a}
-.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:8px}
-section{background:#fff;border-radius:10px;padding:8px 8px 2px;min-width:0}
-h3{font-size:13px;padding:0 4px 2px}
+body{font-family:'Inter',Segoe UI,system-ui,sans-serif;background:#f4f6f7;color:#0b1f22;font-size:11.5px;padding:2px}
+h1,h3,.v{font-family:'Inter',Segoe UI,system-ui,sans-serif;letter-spacing:-0.015em}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;background:#082326;color:#ffffff;padding:7px 12px;border-radius:6px;border-bottom:2px solid #0f766e}
+h1{font-size:14.5px;font-weight:700}header small{color:#cce2df;font-size:10.5px}
+button{font:600 11px 'Inter',sans-serif;border:1px solid #4c827d;background:transparent;color:#ffffff;padding:4px 11px;border-radius:4px;cursor:pointer}
+button.on{background:#0f766e;border-color:#26a69a;color:#ffffff}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);background:#ffffff;margin:5px 0;border-radius:6px;border:1px solid #cfd9db}
+.kpi{padding:6px 10px;border-right:1px solid #dde5e7}.kpi:last-child{border-right:0}
+.kpi b{display:block;font-weight:600;color:#2c464a;font-size:10px;text-transform:uppercase;letter-spacing:0.03em}
+.kpi .v{font-size:15px;font-weight:700;color:#0b1f22;margin:1px 0}.kpi small{color:#3c575b;font-size:10px}.bad .v{color:#b42318}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:5px}
+section{background:#ffffff;border-radius:6px;padding:6px 8px 2px;min-width:0;border:1px solid #cfd9db}
+h3{font-size:11px;font-weight:700;color:#082326;padding:0 2px 2px;border-bottom:1px solid #edf2f3;margin-bottom:2px}
 .s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}.s8{grid-column:span 8}.s12{grid-column:span 12}
-ul{list-style:none;padding:2px 4px 8px}li{padding:4px 0;border-bottom:1px solid #e6eeed}
+ul{list-style:none;padding:2px 2px 4px}li{padding:3px 0;border-bottom:1px solid #e6edef;font-size:11px;color:#0b1f22}
 @media(max-width:900px){section{grid-column:span 12}.kpis{grid-template-columns:repeat(2,1fr)}}
 """
 
@@ -1362,13 +1292,13 @@ ul{list-style:none;padding:2px 4px 8px}li{padding:4px 0;border-bottom:1px solid 
 def dash_html(c):
     m, ml, mc, cur, thr, op = c["m"], c["ml"], c["mc"], c["cur"], c["threshold"], c["opening"]
     r, p, path, dd = m["rec"], m["pay"], ml["path"], c["dd"]
-    INK, TEAL, CORAL, GOLD, PALE = "#102a2e", "#0f766e", "#e4572e", "#e9a100", "#b7d8d3"
+    INK, TEAL, CORAL, GOLD, PALE = "#082326", "#0f766e", "#b42318", "#c88200", "#b7d8d3"
 
     def spec(fig, h, **kw):
-        fig.update_layout(template="none", height=h, margin=dict(l=52, r=10, t=26, b=34), paper_bgcolor="#fff", plot_bgcolor="#fff",
-                          font=dict(family="Source Sans 3, Segoe UI, sans-serif", size=12, color=INK),
-                          legend=dict(orientation="h", x=0, y=1.12), xaxis=dict(automargin=True),
-                          yaxis=dict(automargin=True, gridcolor="#e6eeed"))
+        fig.update_layout(template="none", height=h, margin=dict(l=46, r=10, t=24, b=28), paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
+                          font=dict(family="Inter, Segoe UI, sans-serif", size=11, color=INK),
+                          legend=dict(orientation="h", x=0, y=1.14, font=dict(size=10)), xaxis=dict(automargin=True, tickfont=dict(size=10, color=INK)),
+                          yaxis=dict(automargin=True, gridcolor="#e6eeed", tickfont=dict(size=10, color=INK)))
         fig.update_layout(**kw)
         return json.loads(fig.to_json())
 
@@ -1377,7 +1307,7 @@ def dash_html(c):
         cash = go.Figure()
         cash.add_scatter(x=x, y=list(hi), line=dict(width=0), showlegend=False, hoverinfo="skip")
         cash.add_scatter(x=x, y=list(lo), line=dict(width=0), fill="tonexty", fillcolor="rgba(15,118,110,.15)", name="Likely range")
-        cash.add_scatter(x=x, y=close, name="Expected cash", mode="lines+markers", line=dict(color=TEAL, width=3))
+        cash.add_scatter(x=x, y=close, name="Expected cash", mode="lines+markers", line=dict(color=TEAL, width=2.5))
         cash.add_scatter(x=x, y=[thr] * len(x), name="Minimum cash", mode="lines", line=dict(color=CORAL, dash="dash"))
         bridge = go.Figure(go.Waterfall(x=["Opening", "Money in", "Money out", "Closing"], measure=["absolute", "relative", "relative", "total"],
                                         y=[op, sum(inn), -sum(out), 0], text=[fm(v, "") for v in (op, sum(inn), -sum(out), close[-1])],
@@ -1386,8 +1316,8 @@ def dash_html(c):
         flow = go.Figure([go.Bar(x=x, y=inn, name="Money in", marker_color=TEAL), go.Bar(x=x, y=[-v for v in out], name="Money out", marker_color=CORAL)])
         ch = [round(float(v)) for v in chance]
         risk = go.Figure(go.Bar(x=x, y=ch, marker_color=[CORAL if v >= 50 else GOLD if v >= 20 else TEAL for v in ch]))
-        return dict(cash=spec(cash, 290, hovermode="x unified"), bridge=spec(bridge, 290, showlegend=False),
-                    flow=spec(flow, 250, barmode="relative"), risk=spec(risk, 250, yaxis=dict(range=[0, 105], ticksuffix="%")))
+        return dict(cash=spec(cash, 260, hovermode="x unified"), bridge=spec(bridge, 260, showlegend=False),
+                    flow=spec(flow, 225, barmode="relative"), risk=spec(risk, 225, yaxis=dict(range=[0, 105], ticksuffix="%")))
 
     weeks = [f"{d:%d %b}" for d in c["fc"]["Week start"]]
     views = {"w": period(weeks, path["Inflow"], path["Outflow"], path["Closing"], path["P10"], path["P90"], path["Chance"]),
@@ -1398,15 +1328,15 @@ def dash_html(c):
         y = [str(v)[:22] for v in d[name]]
         f = go.Figure([go.Bar(y=y, x=d["Overdue"].tolist(), name="Overdue", orientation="h", marker_color=CORAL),
                        go.Bar(y=y, x=(d["Outstanding"] - d["Overdue"]).tolist(), name="Not yet due", orientation="h", marker_color=PALE)])
-        return spec(f, 260, barmode="stack")
+        return spec(f, 235, barmode="stack")
 
     ag, t = c["ageing"], ml["tbl"]
     still = {"ageing": spec(go.Figure(go.Bar(x=ag["Days overdue"].astype(str).tolist(), y=ag["Outstanding"].tolist(),
-                                             marker_color=[TEAL, GOLD, GOLD, CORAL, CORAL])), 260),
+                                             marker_color=[TEAL, GOLD, GOLD, CORAL, CORAL])), 235),
              "ret": parties(m["ret_bal"], "Retailer"), "sup": parties(m["sup_bal"], "Supplier")}
     if len(t):
         still["acc"] = spec(go.Figure(go.Bar(y=list(t["Model"]), x=t["Accuracy %"].tolist(), orientation="h", marker_color=TEAL,
-                                             text=[f"{v:.0f}%" for v in t["Accuracy %"]])), 260, xaxis=dict(range=[0, 105], automargin=True))
+                                             text=[f"{v:.0f}%" for v in t["Accuracy %"]])), 235, xaxis=dict(range=[0, 105], automargin=True))
 
     low = int(path["Closing"].values.argmin())
     peak = float(path["Chance"].max())
@@ -1510,7 +1440,7 @@ def to_dates(series):
     plain = s.map(lambda v: v if isinstance(v, (int, float, str, np.integer, np.floating)) and not isinstance(v, bool) else np.nan)
     num = pd.to_numeric(plain, errors="coerce")
     out = pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
-    ser = num.between(20000, 60000)                                   # Excel serial numbers
+    ser = num.between(20000, 60000)
     out[ser] = pd.Timestamp("1899-12-30") + pd.to_timedelta(num[ser], unit="D")
     rest = ~ser & s.notna()
     if rest.any():
@@ -1518,7 +1448,7 @@ def to_dates(series):
         iso = txt.str.match(r"\d{4}-\d{1,2}-\d{1,2}")
         out.loc[txt[iso].index] = pd.to_datetime(txt[iso].str.split(r"[ T]").str[0], format="%Y-%m-%d", errors="coerce")
         txt, best = txt[~iso], None
-        for dfirst in (True, False):                                  # pick the day/month order that reads more rows
+        for dfirst in (True, False):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 p = pd.to_datetime(txt, errors="coerce", dayfirst=dfirst, format="mixed")
@@ -1540,7 +1470,6 @@ def clean_id(series):
 
 
 def canon_map(series, log=None, label=""):
-    """Merges spelling variants (case, spaces, punctuation, tiny typos) into one clean name."""
     s = series.dropna().astype(str)
     if s.empty:
         return {}
@@ -1567,7 +1496,6 @@ def apply_map(series, mp):
 
 
 def deep_clean_frame(raw, log):
-    """Generic cleaning: headers, hidden characters, placeholders, empty/repeated-header/total rows, exact duplicates."""
     df = raw.copy()
     cols, seen = [], {}
     for i, c in enumerate(df.columns):
@@ -1595,8 +1523,6 @@ def deep_clean_frame(raw, log):
     if n0 - len(df):
         log.append(("info", f"Rows kept: {len(df):,} of {n0:,}"))
     return df.reset_index(drop=True)
-
-
 
 
 def classify_col(name):
@@ -1647,7 +1573,6 @@ def classify_type(v):
 
 
 def link_payments(pay, docs, log, label):
-    """Every payment must point to a real invoice/bill. Repairs bad references by party + amount, then oldest-first."""
     pay = pay.copy()
     kf = lambda x: re.sub(r"[^A-Z0-9]", "", str(x).upper())
     dmap = {kf(i): i for i in docs["id"]}
@@ -1690,7 +1615,6 @@ def link_payments(pay, docs, log, label):
 
 
 def normalize_flat(raw, default_terms=30, dedupe_noid=True):
-    """One denormalised table -> (5 related tables, cleaning log, column mapping, relationship report)."""
     log = []
     L = lambda lv, tx: log.append((lv, tx))
     df = deep_clean_frame(raw, log)
@@ -1727,7 +1651,7 @@ def normalize_flat(raw, default_terms=30, dedupe_noid=True):
         L("info", "Layout detected: wide table (invoice, payment, supplier and expense columns side by side)")
 
     T, present = {}, {}
-    for k, d in raws.items():                                          # type conversion
+    for k, d in raws.items():
         d = d.copy()
         present[k] = d["amount"].notna()
         d["amount"], d["date"] = to_amount(d["amount"]), to_dates(d["date"])
@@ -1746,7 +1670,6 @@ def normalize_flat(raw, default_terms=30, dedupe_noid=True):
             T[n]["party"] = apply_map(T[n]["party"], mp)
     T["expenses"]["cat"] = apply_map(T["expenses"]["cat"], canon_map(T["expenses"]["cat"], log, "Expense categories"))
 
-    # surrogate keys for documents that have no ID (same invoice repeated on many rows = same key)
     for k, pre in (("sales", "AUTO-INV-"), ("bills", "AUTO-BILL-")):
         d = T[k]
         ok = d["date"].notna() & (d["amount"] > 0)
@@ -1755,582 +1678,4 @@ def normalize_flat(raw, default_terms=30, dedupe_noid=True):
             g = d[miss].groupby(["party", "date", "due", "amount"], dropna=False).ngroup()
             d.loc[miss, "id"] = pre + (g + 1).map("{:05d}".format)
             L("warning", f"{k}: {int(miss.sum())} row(s) had no ID; keys generated automatically ({g.nunique()} distinct documents)")
-    if not typed:                                                      # payments inherit the key of the document on the same row
-        for pk, dk in (("cust_pay", "sales"), ("sup_pay", "bills")):
-            T[pk]["ref"] = T[pk]["ref"].fillna(T[dk]["id"])
-            T[pk]["party"] = T[pk]["party"].fillna(T[dk]["party"])
-
-    for k in T:                                                        # drop unusable rows, report real losses
-        d = T[k]
-        bad_amt = present[k] & (d["amount"].isna() | (d["amount"] <= 0))
-        bad_dt = d["amount"].notna() & (d["amount"] > 0) & d["date"].isna()
-        if int(bad_amt.sum()):
-            L("warning", f"{FILES[k]}: {int(bad_amt.sum())} row(s) removed (amount zero, negative or unreadable)")
-        if int(bad_dt.sum()):
-            L("warning", f"{FILES[k]}: {int(bad_dt.sum())} row(s) removed (date unreadable)")
-        T[k] = d[d["amount"].notna() & (d["amount"] > 0) & d["date"].notna()].copy()
-
-    for k in ("sales", "bills"):                                       # documents: collapse join repeats, fix due dates
-        d = T[k]
-        dup = d.duplicated("id", keep="first")
-        if dup.any():
-            conflict = int((d.groupby("id")["amount"].nunique() > 1).sum())
-            L("info", f"{k}: {int(dup.sum())} repeated document row(s) collapsed")
-            if conflict:
-                L("warning", f"{k}: {conflict} ID(s) appear with different amounts; first occurrence kept")
-        d = d[~dup].copy()
-        nd = int(d["due"].isna().sum())
-        if nd:
-            L("warning", f"{k}: {nd} missing due date(s) set to date + {default_terms} days")
-        d["due"] = d["due"].fillna(d["date"] + pd.Timedelta(days=default_terms))
-        sw = int((d["due"] < d["date"]).sum())
-        if sw:
-            L("warning", f"{k}: {sw} due date(s) earlier than the document date set to the document date")
-        d["due"] = d["due"].where(d["due"] >= d["date"], d["date"])
-        d["party"] = d["party"].fillna("Unknown " + ("retailer" if k == "sales" else "supplier"))
-        T[k] = d
-
-    for k, dk, pre in (("cust_pay", "sales", "AUTO-RCP-"), ("sup_pay", "bills", "AUTO-SPY-")):
-        d = T[k]
-        n = len(d)
-        d = d.drop_duplicates(["id", "ref", "date", "amount"]) if d["id"].notna().any() else d
-        noid = d["id"].isna()
-        if dedupe_noid and noid.any():
-            d = pd.concat([d[~noid], d[noid].drop_duplicates(["ref", "party", "date", "amount"])])
-        if n - len(d):
-            L("info", f"{k}: {n - len(d)} repeated payment row(s) caused by joins collapsed")
-        clash = d["id"].notna() & d.duplicated("id", keep=False) & d.duplicated(["id", "ref", "date", "amount"], keep=False).eq(False)
-        d.loc[clash, "id"] = d.loc[clash, "id"] + "-" + (d[clash].groupby("id").cumcount() + 1).astype(str)
-        d = d.reset_index(drop=True)
-        d.loc[d["id"].isna(), "id"] = [f"{pre}{i + 1:05d}" for i in range(int(d["id"].isna().sum()))]
-        T[k] = link_payments(d, T[dk], log, k) if len(T[dk]) else d.iloc[0:0]
-
-    d = T["expenses"]
-    n = len(d)
-    noid = d["id"].isna()
-    if dedupe_noid and noid.any():
-        d = pd.concat([d[~noid], d[noid].drop_duplicates(["cat", "date", "amount"])])
-        if n - len(d):
-            L("info", f"expenses: {n - len(d)} repeated expense row(s) collapsed")
-    d = d.drop_duplicates("id").reset_index(drop=True) if d["id"].notna().any() else d.reset_index(drop=True)
-    d.loc[d["id"].isna(), "id"] = [f"AUTO-EXP-{i + 1:05d}" for i in range(int(d["id"].isna().sum()))]
-    d["cat"] = d["cat"].fillna("Miscellaneous")
-    T["expenses"] = d
-
-    out = {"sales": T["sales"].rename(columns={"id": "invoice_id", "party": "retailer", "date": "invoice_date", "due": "due_date"})[SCHEMAS["sales"]["cols"]],
-           "cust_pay": T["cust_pay"].rename(columns={"id": "payment_id", "ref": "invoice_id", "party": "retailer", "date": "payment_date"})[SCHEMAS["cust_pay"]["cols"]],
-           "bills": T["bills"].rename(columns={"id": "bill_id", "party": "supplier", "date": "bill_date", "due": "due_date"})[SCHEMAS["bills"]["cols"]],
-           "sup_pay": T["sup_pay"].rename(columns={"id": "payment_id", "ref": "bill_id", "party": "supplier", "date": "payment_date"})[SCHEMAS["sup_pay"]["cols"]],
-           "expenses": T["expenses"].rename(columns={"id": "expense_id", "cat": "category"})[SCHEMAS["expenses"]["cols"]]}
-    for k in ("sales", "bills"):                                       # outlier watch (flag only, never deleted)
-        a = out[k]["amount"]
-        if len(a) > 8:
-            q1, q3 = a.quantile(.25), a.quantile(.75)
-            o = int((a > q3 + 6 * (q3 - q1)).sum())
-            if o:
-                L("warning", f"{FILES[k]}: {o} unusually large amount(s) flagged for review (kept)")
-    for k, d in out.items():
-        L("success", f"{FILES[k]}: {len(d):,} clean rows")
-    return out, log, mapping, relation_report(out)
-
-
-def relation_report(t):
-    rows = []
-
-    def rel(name, parent, pk, child, fk, extra=None):
-        pr, ch = t[parent], t[child]
-        ok = ch[fk].isin(pr[pk]) if len(ch) else pd.Series(dtype=bool)
-        rows.append({"Relationship (parent key -> child key)": name, "Parent rows": len(pr), "Child rows": len(ch),
-                     "Linked %": 100.0 * ok.mean() if len(ok) else 100.0})
-    rel("sales_invoices.invoice_id -> customer_payments.invoice_id", "sales", "invoice_id", "cust_pay", "invoice_id")
-    rel("supplier_bills.bill_id -> supplier_payments.bill_id", "bills", "bill_id", "sup_pay", "bill_id")
-    for ch, pa, key, nm, label in (("cust_pay", "sales", "invoice_id", "retailer", "Retailer name matches invoice"),
-                                   ("sup_pay", "bills", "bill_id", "supplier", "Supplier name matches bill")):
-        m = t[ch].merge(t[pa][[key, nm]], on=key, how="left", suffixes=("", "_p"))
-        rows.append({"Relationship (parent key -> child key)": label, "Parent rows": len(t[pa]), "Child rows": len(m),
-                     "Linked %": 100.0 * (m[nm] == m[nm + "_p"]).mean() if len(m) else 100.0})
-    return pd.DataFrame(rows)
-
-
-@st.cache_data(show_spinner="Cleaning and normalising your combined file...")
-def normalize_cached(raw, default_terms, dedupe_noid):
-    return normalize_flat(raw, default_terms, dedupe_noid)
-
-
-def tables_zip(t):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for k, fn in FILES.items():
-            z.writestr(fn, t[k].to_csv(index=False, date_format="%Y-%m-%d"))
-    return buf.getvalue()
-
-
-st.set_page_config(page_title="CashFlow AI", layout="wide")
-
-pio.templates["cf"] = go.layout.Template(layout=go.Layout(
-    font=dict(family="Inter, Segoe UI, system-ui, sans-serif", color="#0b1220", size=12),
-    title=dict(font=dict(size=15, color="#0b1220")), legend=dict(font=dict(size=12)),
-    hoverlabel=dict(font=dict(family="Inter, Segoe UI, system-ui, sans-serif", size=12)),
-    paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
-    xaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
-    yaxis=dict(gridcolor="#e2e8f0", linecolor="#0b1220", automargin=True, tickfont=dict(color="#0b1220", size=11)),
-    colorway=["#5b3df5", "#ffb020", "#12b886", "#ff4d6d", "#3d5a80", "#8a5cff"]))
-pio.templates.default = "cf"
-_plotly_chart = st.plotly_chart
-def _pc(fig, *a, **k):
-    k.setdefault("theme", None)          # keep our own chart styling
-    return _plotly_chart(fig, *a, **k)
-st.plotly_chart = _pc
-
-# ---- UI theme
-pio.templates["cf"].layout.margin = dict(l=8, r=8, t=36, b=8)
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Source+Sans+3:wght@400;600;700&display=swap');
-.stApp { background:#eef3f2; color:#102a2e; font-family:'Source Sans 3',sans-serif; }
-.block-container { padding:2.6rem 1rem 1.5rem !important; max-width:1500px; }
-.stApp h1,.stApp h2,.stApp h3 { font-family:Sora,sans-serif; color:#102a2e; }
-.stApp h1 { font-size:1.9rem; padding:0; }
-section[data-testid="stSidebar"] { background:#102a2e; }
-section[data-testid="stSidebar"] :is(h2,h3,label,p) { color:#eef3f2 !important; }
-section[data-testid="stSidebar"] input { color:#102a2e; background:#fff; }
-button[data-baseweb="tab"][aria-selected="true"] p { color:#0f766e; font-weight:700; }
-div[data-baseweb="tab-highlight"] { background:#e9a100; }
-div[data-testid="stMetric"],div[data-testid="stExpander"],div[data-testid="stPlotlyChart"] { background:#fff; border-radius:10px; }
-div[data-testid="stMetric"] { padding:10px 14px; }
-.stButton>button,.stDownloadButton>button { background:#0f766e; border:0; border-radius:6px; }
-.stApp .stButton>button p,.stApp .stDownloadButton>button p { color:#fff !important; font-weight:700; }
-.stButton>button:disabled { background:#a7bcb9; }
-.hero,.callout { background:#fff; border-radius:10px; padding:12px 16px; margin:4px 0 10px; }
-.callout { display:flex; gap:12px; border-left:5px solid #0f766e; }
-.callout.warn { border-left-color:#e9a100; } .callout.danger { border-left-color:#e4572e; }
-.c-title { font-weight:700; } .c-ico { font-weight:700; color:#0f766e; }
-.tbl-wrap { max-height:380px; overflow:auto; background:#fff; border-radius:10px; margin:4px 0 12px; }
-.tbl-wrap table { width:100%; border-collapse:collapse; color:#102a2e; }
-.tbl-wrap th { position:sticky; top:0; background:#102a2e; color:#fff; text-align:left; padding:8px 12px; white-space:nowrap; }
-.tbl-wrap td { padding:6px 12px; border-bottom:1px solid #e6eeed; }
-.bdg { padding:1px 10px; border-radius:10px; font-weight:700; background:#e6eeed; }
-.sum { background:#fff; border-left:6px solid #0f766e; border-radius:10px; padding:12px 18px; margin:6px 0 14px; color:#102a2e; }
-.sum ul { margin:6px 0 0 18px; padding:0; } .sum li { margin:3px 0; }
-.b-High,.b-Pressure { background:#fbd5ca; } .b-Medium { background:#fae7ad; } .b-Low,.b-Relief { background:#cdebe3; }
-</style>
-""", unsafe_allow_html=True)
-
-# ---- default values for the sidebar widgets
-for k, v in {"biz_name": "My Distributor", "currency": "PKR", "opening_cash": 0.0, "min_cash": 0.0,
-             "asof": date.today(), "include_new": True, "synthetic": False, "sample": None,
-             "chat": [], "insights": "", "confirmed": False, "known_df": empty_known()}.items():
-    st.session_state.setdefault(k, v)
-
-# ---- sidebar: workspace
-with st.sidebar:
-    st.header("Workspace")
-    st.text_input("Business name", key="biz_name")
-    st.text_input("Currency", key="currency")
-    st.number_input("Opening cash balance", key="opening_cash", step=100000.0, format="%.0f")
-    st.number_input("Minimum cash threshold", key="min_cash", min_value=0.0, step=100000.0, format="%.0f")
-    st.date_input("As-of date (opening cash is the balance on this date)", key="asof")
-    st.button("Load demo data", on_click=load_sample)
-    st.button("Clear demo data", on_click=clear_sample)
-    st.divider()
-    try:
-        has_secret = bool(st.secrets["GROQ_API_KEY"])
-    except Exception:
-        has_secret = False
-    if has_secret:
-        st.caption("Groq API key loaded from secrets.")
-    else:
-        st.text_input("Groq API key (fallback)", type="password", key="sidebar_key")
-    st.caption("Single-user MVP. " + DISCLAIMER)
-
-st.title("CashFlow AI")
-st.markdown("<p style='text-align:center; font-size:1.15rem'>Know when your money will arrive, when your payments are due, "
-            "and when your business may run short of cash.</p>", unsafe_allow_html=True)
-if st.session_state["synthetic"]:
-    st.warning("SYNTHETIC DATA: everything shown comes from a fictional demo distributor. "
-               "It is NOT real and says nothing about real-world performance.")
-
-def confirm_upload():
-    st.session_state["confirmed"] = True
-
-
-if st.session_state["confirmed"]:
-    tab_dash, tab_rec, tab_pay, tab_fc, tab_act, tab_mac, tab_ai, tab_rep, tab_data = st.tabs(
-        ["Dashboard", "Receivables", "Payables", "Forecast", "Action plan", "Macro & News", "AI Assistant", "Report", "Data"])
-    holder = tab_data
-else:
-    holder = st.container()
-
-# ---------------------------------------------------------------- DATA
-data, msgs = {}, []
-with holder:
-    if not st.session_state["confirmed"]:
-        st.markdown('<div class="hero"><b>1.</b> Upload the five files &nbsp;&rsaquo;&nbsp; <b>2.</b> Press OK '
-                    '&nbsp;&rsaquo;&nbsp; <b>3.</b> Your dashboard opens automatically</div>', unsafe_allow_html=True)
-    st.subheader("Upload your data")
-    mode = st.radio("Data source", ["Five separate files", "One combined file (auto-normalize)", "ERP export (Tally, QuickBooks, Odoo)"], horizontal=True,
-                    key="load_mode", label_visibility="collapsed")
-    if mode == "Five separate files":
-        st.write("Upload your CSV or Excel files. Column names are detected automatically (for example Customer, Inv No, Amt). Sales invoices and supplier bills are required; the others are optional.")
-        raw5 = {}
-        for key, (label, _f, _r) in SCHEMA.items():
-            f = st.file_uploader(label, type=["csv", "xlsx"], key=f"up_{key}")
-            if f is not None:
-                try:
-                    raw5[key] = pd.read_csv(f) if f.name.lower().endswith(".csv") else pd.read_excel(f)
-                except Exception as e:
-                    msgs.append(("error", f"{label}: the file could not be read ({e})."))
-        if raw5:
-            canon5, iss5 = load_and_validate_data(raw5)
-            msgs += iss5
-            data.update(to_legacy(canon5))
-    else:
-        st.write("Upload ONE table that mixes everything (invoice, payment, supplier and expense columns together, or a ledger with a 'type' column). "
-                 "The app detects the columns, cleans them, splits the data into the five related tables and links them with keys.")
-        c1, c2 = st.columns(2)
-        terms = c1.number_input("Default credit days when a due date is missing", min_value=0, max_value=365, value=30, key="flat_terms")
-        dd = c2.checkbox("Collapse repeated rows caused by joins", value=True, key="flat_dedupe")
-        raw = None
-        if mode.startswith("ERP"):
-            erp = st.selectbox("Which system did you export from?", list(ERP_PRESETS), key="erp_name")
-            st.caption("Export the day book or transaction list from your ERP as CSV or Excel and upload it (several files are fine). "
-                       "Column names are matched to known export layouts. Tally payment vouchers to expense ledgers are not separated: also upload an expenses export if you have one. "
-                       "If a column is not detected, choose the last option or send me a sample.")
-            fs = st.file_uploader("ERP export files (CSV or Excel)", type=["csv", "xlsx"], accept_multiple_files=True, key="up_erp")
-            if fs:
-                try:
-                    raw = erp_prepare(fs, erp)
-                except Exception as e:
-                    msgs.append(("error", f"The ERP export could not be read ({e})."))
-        else:
-            f = st.file_uploader("Combined file (CSV or Excel)", type=["csv", "xlsx"], key="up_flat")
-            if f is not None:
-                try:
-                    if f.name.lower().endswith(".csv"):
-                        raw = pd.read_csv(f, dtype=str, keep_default_na=False)
-                    else:
-                        xl = pd.ExcelFile(f)
-                        sheet = st.selectbox("Sheet", xl.sheet_names, key="flat_sheet") if len(xl.sheet_names) > 1 else xl.sheet_names[0]
-                        raw = xl.parse(sheet, dtype=object)
-                except Exception as e:
-                    msgs.append(("error", f"The combined file could not be read ({e})."))
-        if raw is not None:
-                tables, nlog, mapping, rel = normalize_cached(raw, int(terms), bool(dd))
-                msgs += [(lv, tx) for lv, tx in nlog if lv == "warning"]
-                for key in SCHEMAS:
-                    if len(tables[key]):
-                        df, mm = clean_table(key, tables[key])
-                        msgs += mm
-                        if df is not None:
-                            data[key] = df
-                    else:
-                        msgs.append(("error", f"{SCHEMAS[key]['label']}: no usable rows were found in the combined file."))
-                with st.expander("Detected columns, cleaning report and table relationships", expanded=False):
-                    st.markdown("**Detected columns**")
-                    show(mapping)
-                    st.markdown("**Cleaning report**")
-                    show(pd.DataFrame(nlog, columns=["Level", "What was done"]))
-                    st.markdown("**How the five tables are connected**")
-                    st.caption("Retailers -> Sales invoices (invoice_id) -> Customer payments  |  Suppliers -> Supplier bills (bill_id) -> Supplier payments  |  Operating expenses (category)")
-                    show(rel, dec1=["Linked %"])
-                    pv = st.selectbox("Preview a table", [SCHEMAS[k]["label"] for k in SCHEMAS], key="flat_prev")
-                    show(tables[[k for k in SCHEMAS if SCHEMAS[k]["label"] == pv][0]].head(100), money=["amount"])
-                st.download_button("Download the 5 normalized files (ZIP)", tables_zip(tables), file_name="normalized_tables.zip",
-                                   mime="application/zip", key="dl_norm")
-    msgs += cross_checks(data)
-    for level, text in msgs:
-        {"error": st.error, "warning": st.warning, "success": st.success, "info": st.info}[level](text)
-    if not data and st.session_state["sample"] is not None:
-        data = dict(st.session_state["sample"])
-    for k in SCHEMAS:
-        data.setdefault(k, legacy_empty(k))
-    ready = len(data["sales"]) > 0 and len(data["bills"]) > 0
-    if not st.session_state["confirmed"]:
-        st.button("OK - Build my dashboard", on_click=confirm_upload, disabled=not ready)
-        if not ready:
-            st.caption("The OK button turns on when valid sales invoices and supplier bills are loaded.")
-
-if not st.session_state["confirmed"]:
-    st.stop()
-if not ready:
-    for t in (tab_dash, tab_rec, tab_pay, tab_fc, tab_act, tab_mac, tab_ai, tab_rep):
-        with t:
-            st.info("Please upload all five valid files in the Data tab to see results.")
-    st.stop()
-
-# ---------------------------------------------------------------- CALCULATE EVERYTHING ONCE
-try:
-    opening, threshold = float(st.session_state["opening_cash"]), float(st.session_state["min_cash"])
-    cur, biz = st.session_state["currency"], st.session_state["biz_name"]
-    asof = pd.Timestamp(st.session_state["asof"]).normalize()
-    m = prepare(data, asof)
-    canon = to_canon(data)
-    months = span_months(canon, asof)
-    gated = months < MIN_MONTHS
-    prio = compute_party_priorities(canon, asof)
-    mc = get_macro()
-    stress, cpi_u = macro_stress(mc, float(st.session_state.get("cpi_override", 0.0)))
-    extra = (f"[Macro Pakistan] CPI inflation {cpi_u if cpi_u is not None else 'n/a'}%; GDP growth {mc['gdp']}%; PKR change vs prior year {mc['dep']}%; "
-             f"USD/PKR {mc['usd']}; news pressure share {mc['neg_share']:.0f}%; macro stress score {stress * 100:.0f}%.\n"
-             + "[Recent Pakistan headlines]\n" + "\n".join(f"{x['Source']}: {x['Headline']} ({x['Signal']})" for x in mc["news"][:12]))
-    ageing = (m["inv"][m["inv"]["is_open"]].groupby("bucket", observed=False)["balance"].agg(["sum", "count"])
-              .reset_index().rename(columns={"bucket": "Days overdue", "sum": "Outstanding", "count": "Invoices"}))
-    res = ml = fc = dd = None
-    if not gated:
-        base = run_unified_engine(canon, asof, 0.0, 0.0)          # cached; cash balance, buffer and one-off items are applied afterwards
-        res = forecast_views(base, opening, threshold, known_arrays(st.session_state["known_df"], asof))
-        ml = engine_frames(res, threshold)
-        fc, dd = ml["fc"], ml["dd"]
-    vis = build_visuals(res, prio, threshold)
-    act = plan_actions(m, fc, None if ml is None else ml["path"], threshold, cur)
-    extra += "\n" + act["text"]
-    ctx = dict(act=act, m=m, fc=fc, dd=dd, ageing=ageing, opening=opening, threshold=threshold, cur=cur, biz=biz,
-               synthetic=st.session_state["synthetic"], ml=ml, mc=mc, stress=stress, cpi_u=cpi_u, extra=extra)
-except Exception as e:
-    st.error(f"The data could not be processed: {e}")
-    st.stop()
-
-if m["ignored"]:
-    st.info(f"{m['ignored']} record(s) dated after the as-of date were ignored.")
-if canon["sales"]["date"].max() < asof - pd.Timedelta(days=14):
-    st.info(f"Your latest invoice is dated {canon['sales']['date'].max():%d %b %Y}. If this is not today's data, set the as-of date in the sidebar to match.")
-n_short = 0 if fc is None else int(fc["Shortage?"].sum())
-low_i = 0 if fc is None else int(fc["Closing cash"].idxmin())
-report_bytes = build_report(ctx)
-with st.sidebar:
-    st.divider()
-    st.download_button("Generate report", data=report_bytes, file_name="cashflow_ai_report.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="side_report")
-
-# ---------------------------------------------------------------- DASHBOARD
-with tab_dash:
-    if gated:
-        st.warning(GATE_MSG)
-    st.markdown(render_auto_summary(cur, opening, months, gated, prio, res, threshold), unsafe_allow_html=True)
-    if gated:
-        for k1, k2 in (("ar_bi", "ar_bar"), ("ap_bi", "ap_bar")):
-            if k1 in vis:
-                a, b = st.columns([3, 2])
-                a.plotly_chart(vis[k1], use_container_width=True, key="d_" + k1)
-                b.plotly_chart(vis[k2], use_container_width=True, key="d_" + k2)
-    else:
-        components.html(dash_html(ctx), height=1400, scrolling=True)
-
-# ---------------------------------------------------------------- RECEIVABLES
-with tab_rec:
-    r = m["rec"]
-    st.subheader("Receivables")
-    if "ar_bi" in vis:
-        a_, b_ = st.columns([3, 2])
-        a_.plotly_chart(vis["ar_bi"], use_container_width=True, key="r_bi")
-        b_.plotly_chart(vis["ar_bar"], use_container_width=True, key="r_bar")
-    c = st.columns(4)
-    c[0].metric("Total outstanding", money(r["outstanding"]))
-    c[1].metric("Current (not yet due)", money(r["current"]))
-    c[2].metric("Overdue", money(r["overdue"]))
-    c[3].metric("Invoices with partial payment", int(((m["inv"]["paid"] > 0) & m["inv"]["is_open"]).sum()))
-    callout("info", "Reconciliation check",
-            f"Invoiced <b>{money(r['total'])}</b> &minus; Received <b>{money(r['paid'])}</b> + Overpayments <b>{money(r['overpaid'])}</b> "
-            f"= Outstanding <b>{money(r['total'] - r['paid'] + r['overpaid'])}</b> (system total: <b>{money(r['outstanding'])}</b>). "
-            f"Partial payments reduce the invoice balance; unmatched payments are excluded.")
-    st.markdown("**Invoice ageing (days past due date)**")
-    left, right = st.columns([1, 2])
-    with left:
-        show(ageing, money=["Outstanding"])
-    with right:
-        fig = go.Figure(go.Bar(x=ageing["Days overdue"], y=ageing["Outstanding"], marker_color="#0f766e"))
-        fig.update_layout(height=300, margin=dict(l=56, r=10, t=10, b=30))
-        st.plotly_chart(fig, key="rec_ageing_chart")
-    st.markdown("**Retailer-wise balances**")
-    show(m["ret_bal"], money=["Invoiced", "Paid", "Outstanding", "Overdue"])
-    st.markdown("**Open invoices**")
-    show(inv_view(m["open_inv"].sort_values("due_date")), money=["Invoice amount", "Paid so far", "Balance"])
-
-# ---------------------------------------------------------------- PAYABLES
-with tab_pay:
-    p = m["pay"]
-    st.subheader("Payables")
-    if "ap_bi" in vis:
-        a_, b_ = st.columns([3, 2])
-        a_.plotly_chart(vis["ap_bi"], use_container_width=True, key="p_bi")
-        b_.plotly_chart(vis["ap_bar"], use_container_width=True, key="p_bar")
-    st.caption("This tool only shows what is due. It never makes payments.")
-    c = st.columns(3)
-    c[0].metric("Total outstanding", money(p["outstanding"]))
-    c[1].metric("Overdue bills", money(p["overdue"]))
-    c[2].metric("Not yet due", money(p["current"]))
-    st.markdown("**Supplier-wise balances**")
-    show(m["sup_bal"], money=["Billed", "Paid", "Outstanding", "Overdue"])
-    st.markdown("**Overdue bills**")
-    od = m["open_bills"][m["open_bills"]["days_overdue"] > 0].sort_values("days_overdue", ascending=False)
-    show(bill_view(od), money=["Bill amount", "Paid so far", "Balance"])
-    st.markdown("**Upcoming due dates**")
-    up = m["open_bills"][m["open_bills"]["days_overdue"] == 0].sort_values("due_date")
-    show(bill_view(up), money=["Bill amount", "Paid so far", "Balance"])
-    if fc is not None:
-        st.markdown("**Weekly expected cash going out (from the unified forecast)**")
-        wk = fc[["Week", "Total outflows"]].rename(columns={"Total outflows": "Total"})
-        fig = go.Figure(go.Bar(x=wk["Week"], y=wk["Total"], marker_color="#d9534f"))
-        fig.update_layout(height=300, margin=dict(l=56, r=10, t=10, b=30))
-        st.plotly_chart(fig, key="pay_weekly_chart")
-
-# ---------------------------------------------------------------- FORECAST
-with tab_fc:
-    st.subheader("Cash forecast: next 13 weeks and 28 days")
-    if gated:
-        st.warning(GATE_MSG)
-        st.info(f"Your data covers {months:.1f} months. Forecasting switches on automatically at 6 months; collection and payment priorities stay available.")
-    else:
-        lvl, why = trust_level(res, months)
-        callout({"High": "ok", "Medium": "warn", "Low": "danger"}[lvl], f"How much can you trust this forecast? {lvl}", "<br>".join(why))
-        worst = fc.loc[low_i]
-        bad = dd[dd["Closing cash"] < threshold]
-        callout("danger" if len(bad) else "info", "Shortage early warning (next 28 days)",
-                f"Cash is first expected to fall below your minimum on <b>{bad.iloc[0]['Date']:%d %b %Y}</b>." if len(bad) else "No shortage day is expected in the next 28 days.")
-        callout("warn" if n_short else "info", "In simple words",
-                f"Cash is expected to be lowest at <b>{money(worst['Closing cash'])}</b> in <b>{worst['Week']}</b> (week starting {worst['Week start']:%d %b}). "
-                + (f"It is below your minimum of <b>{money(threshold)}</b> in <b>{n_short}</b> of 13 weeks. See the Action plan tab." if n_short else
-                   f"It stays above your minimum of <b>{money(threshold)}</b> in all 13 weeks.") + f" After 28 days: <b>{money(dd['Closing cash'].iloc[-1])}</b>.")
-        k = st.columns(4)
-        k[0].metric("Engine", "Ledger + ML + seasonal")
-        k[1].metric("Walk-forward accuracy", "n/a" if ml["acc"] is None else f"{ml['acc']:.0f}%")
-        k[2].metric("Lowest cash (13 weeks)", money(float(fc["Closing cash"].min())))
-        k[3].metric("Weeks below minimum", f"{n_short} of 13")
-        st.plotly_chart(vis["forecast"], use_container_width=True, key="fc_main")
-        a, b = st.columns(2)
-        a.plotly_chart(vis["heat"], use_container_width=True, key="fc_heat")
-        b.plotly_chart(vis["stress"], use_container_width=True, key="fc_stress")
-        w = res["weights"]
-        st.caption("One engine feeds every chart: ledger by due date and each party's delay quantiles (A), gradient boosting on weekly cash changes (B), SARIMAX with month-end and due-date regressors (C)"
-                   + ("" if res["sarimax_ok"] else " [SARIMAX did not converge: calendar fallback used]")
-                   + ". Blend weights from walk-forward error: " + (", ".join(f"{k_} {100 * v / sum(w.values()):.0f}%" for k_, v in w.items()) if w else "equal")
-                   + ". Ranges and shortage chances come from out-of-fold residuals. Walk-forward accuracy = 100% minus the average weekly miss as a share of weekly money moved.")
-        with st.expander("Add payments or receipts you already know about (one-offs only)"):
-            st.caption("Examples: a stock order on 15 Jan, a loan instalment, advance tax. Do not add regular salary or rent: the engine already learns those. "
-                       "These items are added directly to the forecast; the model does not change them.")
-            ed = st.data_editor(st.session_state["known_df"], num_rows="dynamic", hide_index=True, key="known_editor", column_config={
-                "Date": st.column_config.DateColumn("Date", format="DD MMM YYYY"), "Description": st.column_config.TextColumn("What is it?"),
-                "Type": st.column_config.SelectboxColumn("Type", options=["Money out", "Money in"], default="Money out"),
-                "Amount": st.column_config.NumberColumn("Amount", min_value=0.0, format="%.0f")})
-            if ed.astype(str).values.tolist() != st.session_state["known_df"].astype(str).values.tolist():
-                st.session_state["known_df"] = ed.reset_index(drop=True)
-                st.session_state.pop("known_editor", None)
-                st.rerun()
-        with st.expander("What-if scenarios"):
-            c1, c2, c3 = st.columns(3)
-            dl = c1.slider("Customers pay later by (days)", 0, 45, 0)
-            ai = c2.slider("Money in change (%)", -30, 30, 0)
-            ao = c3.slider("Money out change (%)", -30, 30, 0)
-            sh = np.interp(np.arange(H) - dl / 7, np.arange(H), res["inflow"], left=0.0)
-            scn = res["opening"] + np.cumsum(sh * (1 + ai / 100) - res["outflow"] * (1 + ao / 100))
-            sf = go.Figure([go.Scatter(x=fc["Week"], y=res["cash"], name="Base forecast", line=dict(color=INK, width=2)),
-                            go.Scatter(x=fc["Week"], y=scn, name="Scenario", line=dict(color=CORAL, width=3))])
-            sf.add_hline(y=threshold, line_dash="dash", line_color="#7a8f8c")
-            st.plotly_chart(_lay(sf, 300), use_container_width=True, key="fc_scn")
-            st.write(f"Lowest cash in this scenario: **{money(float(scn.min()))}** (base forecast: {money(float(res['cash'].min()))}).")
-        with st.expander("Why is a week high or low?"):
-            wsel = st.selectbox("Week", list(range(1, 14)), index=low_i, format_func=lambda w_: f"W{w_} (starts {fc.loc[w_ - 1, 'Week start']:%d %b})", key="exp_week")
-            i_ = wsel - 1
-            st.write(f"For W{wsel} the ledger (open invoices and bills by due date, delay history, fixed costs, new-business run-rate) expects **{money(res['a_in'][i_])}** in and "
-                     f"**{money(res['a_out'][i_])}** out. The final blended forecast is **{money(res['net'][i_])}** net, including any one-off items you added.")
-            show(pd.DataFrame({"Component": ["A: ledger", "B: gradient boosting", "C: seasonal"], "Net cash flow": [res["comp"][k_][i_] for k_ in "ABC"]}), money=["Net cash flow"])
-        with st.expander("Forecast tables, accuracy and assumptions"):
-            show(ml["path"].rename(columns={"Chance": "Chance below minimum %"}), money=["Inflow", "Outflow", "Net", "Closing", "P10", "P90"], dec1=["Chance below minimum %"])
-            show(dd, money=["Inflows", "Outflows", "Net", "Closing cash", "P10", "P90"], dec1=["Chance %"])
-            show(ml["tbl"], money=["Avg weekly miss"], dec1=["Accuracy %"])
-            ok_ = bool(np.allclose(res["opening"] + np.cumsum(res["inflow"] - res["outflow"]), res["cash"]))
-            st.caption("Check: opening cash + inflows - outflows = closing cash for every week: " + ("OK" if ok_ else "MISMATCH"))
-            st.caption("Assumptions: open invoices and bills are spread over each party's own historical delay distribution (median, IQR, quantiles); monthly fixed costs repeat on their usual day; "
-                       "new sales and purchases follow the last 8 weeks' run-rate and past payment timing; seasons and festivals are not modelled.")
-
-# ---------------------------------------------------------------- ACTION PLAN
-with tab_act:
-    st.subheader("Action plan")
-    st.caption("Steps worked out from the forecast and your open invoices and bills. This tool never sends money or messages by itself.")
-    if gated:
-        st.warning(GATE_MSG)
-    elif act["need"] > 0:
-        callout("danger", "Cash to arrange",
-                f"By the week starting <b>{act['first']:%d %b %Y}</b> you need to arrange at least <b>{money(act['need'])}</b> to stay above your minimum cash. "
-                f"In a bad case (low end of the range) it is <b>{money(act['safe'])}</b>.")
-    else:
-        callout("warn" if act["safe"] > 0 else "ok", "No cash gap expected",
-                f"Lowest expected cash is <b>{money(float(fc['Closing cash'].min()))}</b>, above your minimum. "
-                + (f"In a bad case you could be short by <b>{money(act['safe'])}</b>, so keep a buffer." if act["safe"] > 0 else ""))
-    st.markdown("**1. Delay these supplier bills (only if the supplier agrees)**")
-    if act["need"] <= 0:
-        st.caption("Not needed right now.")
-    elif len(act["defer"]):
-        show(act["defer"], money=["Amount"])
-        st.caption(f"These bills free {money(act['covered'])} of the {money(act['need'])} needed. "
-                   + ("" if act["recovers"] else "Cash does not recover within 13 weeks, so delaying alone will not solve it; plan funding or faster collection. ")
-                   + "Late payment may cost goodwill or penalties.")
-    else:
-        st.info("No open supplier bill falls due before the shortage week.")
-    st.markdown("**2. Collect from these retailers first**")
-    co = act["collect"]
-    if len(co):
-        show(co.head(10), money=["Overdue", "Cash if collected (running total)"], dec1=["Shortfall covered %", "Usually pays (days late)"])
-    else:
-        st.success("No overdue invoices.")
-    st.markdown("**3. Send a payment reminder**")
-    if len(co):
-        c1, c2, c3 = st.columns(3)
-        who = c1.selectbox("Retailer", co["Retailer"].tolist(), key="rem_who")
-        lang = c2.selectbox("Language", ["Roman Urdu", "Urdu", "English"], key="rem_lang")
-        tone = c3.selectbox("Tone", ["Polite", "Firm"], key="rem_tone")
-        use_ai = st.checkbox("Let AI polish the wording (uses your Groq key)", key="rem_ai")
-        txt = st.text_area("Message (edit before sending)", reminder_text(m, who, lang, tone, cur, biz, get_api_key() if use_ai else None),
-                           height=220, key=f"rem_{who}_{lang}_{tone}_{use_ai}")
-        url = "https://wa.me/?text=" + urllib.parse.quote(txt)
-        st.link_button("Open in WhatsApp", url) if hasattr(st, "link_button") else st.markdown(f"[Open in WhatsApp]({url})")
-
-# ---------------------------------------------------------------- MACRO & NEWS
-with tab_mac:
-    st.subheader("Pakistan economy and news signals")
-    k = st.columns(5)
-    k[0].metric("Inflation (CPI)", "n/a" if cpi_u is None else f"{cpi_u:.1f}%", mc["cpi_yr"] or None, delta_color="off")
-    k[1].metric("GDP growth", "n/a" if mc["gdp"] is None else f"{mc['gdp']:.1f}%", mc["gdp_yr"] or None, delta_color="off")
-    k[2].metric("PKR vs last year", "n/a" if mc["dep"] is None else f"{mc['dep']:.1f}%")
-    k[3].metric("USD / PKR", "n/a" if mc["usd"] is None else f"{mc['usd']:,.1f}")
-    k[4].metric("News pressure", f"{mc['neg_share']:.0f}%")
-    callout("info", "Macro stress score", f"Stress score <b>{stress * 100:.0f}%</b> (40% inflation, 30% PKR weakness, 30% news). It is shown on the dashboard for context; the forecast itself comes only from the machine-learning model.")
-    st.number_input("Override inflation % with the latest PBS monthly CPI (0 = use World Bank)", min_value=0.0, step=0.5, key="cpi_override")
-    if mc["news"]:
-        show(pd.DataFrame(mc["news"])[["Source", "Headline", "Signal"]].rename(columns={"Signal": "Risk signal"}))
-    for note in mc["notes"]:
-        st.caption(note)
-    st.caption("Sources: World Bank open data (inflation, GDP, exchange rate), open.er-api.com (USD/PKR), RSS headlines from Dawn, Business Recorder and Express Tribune. "
-               "PBS weekly price index and SBP policy rate have no free live feed, so check pbs.gov.pk and sbp.org.pk and use the override above.")
-
-# ---------------------------------------------------------------- AI ASSISTANT
-with tab_ai:
-    st.subheader("Ask about your cash flow")
-    st.caption("The assistant only sees the calculated results (never raw transactions) and cannot execute payments. "
-               "Try: 'Why is cash low in week 5?', 'Which retailers pay late?', 'Which supplier bills are due soon?', 'What if collections drop 20%?'")
-    key = get_api_key()
-    if not key:
-        st.info("Add your Groq API key in the sidebar (or in Streamlit secrets) to use the assistant.")
-    for msg in st.session_state["chat"]:
-        with st.chat_message(msg["role"]):
-            st.write(msg["content"])
-    q = st.chat_input("Ask a question about your cash position, retailers or suppliers")
-    if q and key:
-        st.session_state["chat"].append({"role": "user", "content": q})
-        with st.chat_message("user"):
-            st.write(q)
-        with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
-                ans = ask_groq(SYSTEM_PROMPT + "\n\nCONTEXT:\n" + build_context(ctx), st.session_state["chat"][-6:], key)
-            st.write(ans)
-        st.session_state["chat"].append({"role": "assistant", "content": ans})
-
-# ---------------------------------------------------------------- REPORT
-with tab_rep:
-    st.subheader("Excel report")
-    st.write("Sheets: Summary, Forecast 13 weeks, Forecast 28 days, Accuracy, Backtest detail, Receivables, Retailer Balances, Payables, Supplier Balances, Macro news.")
-    if st.session_state["synthetic"]:
-        st.warning("The report will be based on SYNTHETIC data. Do not present it as real performance.")
-    st.download_button("Download Excel report", data=report_bytes,
-                       file_name="cashflow_ai_report.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if not typed

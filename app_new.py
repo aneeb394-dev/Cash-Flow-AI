@@ -2290,6 +2290,39 @@ div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] 
 .tbl-wrap th { background:#edf2fa !important; color:#34435c !important; }
 @media(max-width:900px){ .block-container{padding:.8rem .7rem 1.5rem !important;} section[data-testid="stSidebar"]{display:none !important;width:0!important;} div[data-baseweb="tab-list"]{gap:2px !important;} button[data-baseweb="tab"]{padding:7px 9px !important;} }
 
+/* MUSEMIND-INSPIRED FINTECH EXPERIENCE: elevated surfaces, depth and calm contrast. */
+:root{--cf-blue:#3157d5;--cf-blue-deep:#193c9a;--cf-cyan:#16979b;--cf-ink:#15233d;--cf-muted:#75839b;--cf-line:#e4eaf4;}
+.stApp{background:radial-gradient(ellipse at 8% 0%,rgba(49,87,213,.10),transparent 31%),radial-gradient(ellipse at 95% 12%,rgba(22,151,155,.08),transparent 27%),linear-gradient(145deg,#f7f9fd 0%,#eef3fa 100%)!important;}
+.block-container{max-width:1680px!important;padding:1.1rem 1.45rem 3rem!important;}
+.cf-brandbar{border:1px solid rgba(255,255,255,.9)!important;border-radius:18px!important;padding:13px 18px!important;box-shadow:0 12px 30px rgba(24,44,83,.075),0 2px 5px rgba(24,44,83,.035)!important;backdrop-filter:blur(16px)!important;}
+.cf-workspace-context{position:relative;overflow:hidden;border:1px solid #dce5f4!important;border-radius:20px!important;padding:24px 26px!important;margin:16px 0 18px!important;background:linear-gradient(112deg,#fff 0%,#f3f7ff 58%,#eefbfa 100%)!important;box-shadow:0 18px 35px rgba(28,52,98,.09),0 4px 10px rgba(28,52,98,.04),inset 0 1px 0 #fff!important;}
+.cf-workspace-context:after{content:"";position:absolute;width:260px;height:260px;right:-80px;top:-145px;border-radius:50%;background:radial-gradient(circle,rgba(49,87,213,.16),rgba(49,87,213,0) 68%);pointer-events:none;}
+.cf-workspace-context strong{display:block!important;font-size:1.65rem!important;font-weight:850!important;letter-spacing:-.055em!important;margin:5px 0!important;}
+.cf-context-kicker{font-size:.67rem!important;font-weight:850!important;letter-spacing:.16em!important;color:#3157d5!important;}
+.cf-context-sub{display:block!important;font-size:.9rem!important;margin-top:3px!important;}
+.cf-context-chip{position:relative;z-index:1;padding:8px 13px!important;border-radius:999px!important;font-size:.65rem!important;box-shadow:0 4px 10px rgba(49,87,213,.08)!important;}
+/* Always-open workspace settings: a raised 3D panel, not a popover/button. */
+div[data-testid="stVerticalBlockBorderWrapper"]{border:1px solid rgba(215,225,241,.95)!important;border-radius:19px!important;background:linear-gradient(145deg,rgba(255,255,255,.98),rgba(246,249,255,.96))!important;box-shadow:0 16px 30px rgba(24,44,83,.075),0 5px 10px rgba(24,44,83,.035),inset 0 1px 0 #fff!important;padding:7px!important;}
+.cf-panel-kicker{font-size:.66rem;font-weight:850;letter-spacing:.15em;color:#3157d5;margin:2px 0 10px 2px;}
+/* The report workspace is open and visually framed like a floating product surface. */
+div[data-testid="stTabs"]{margin-top:18px!important;padding:13px!important;border:1px solid rgba(214,225,242,.98)!important;border-radius:22px!important;background:linear-gradient(145deg,rgba(255,255,255,.98),rgba(247,249,254,.98))!important;box-shadow:0 24px 48px rgba(26,45,82,.11),0 8px 18px rgba(26,45,82,.055),inset 0 1px 0 #fff!important;}
+div[data-baseweb="tab-list"]{background:linear-gradient(90deg,#edf2fb,#f5f8fd)!important;border:1px solid #e1e8f4!important;border-radius:14px!important;padding:7px!important;gap:6px!important;}
+button[data-baseweb="tab"]{border-radius:10px!important;padding:10px 15px!important;transition:all .18s ease!important;}
+button[data-baseweb="tab"]:hover{background:#fff!important;transform:translateY(-1px)!important;box-shadow:0 5px 12px rgba(32,55,100,.07)!important;}
+button[data-baseweb="tab"][aria-selected="true"]{background:linear-gradient(135deg,#fff,#f2f6ff)!important;border:1px solid #dce6fb!important;box-shadow:0 5px 14px rgba(49,87,213,.12),inset 0 1px 0 #fff!important;}
+button[data-baseweb="tab"][aria-selected="true"] p{color:#244fc2!important;}
+/* Soft, dimensional KPI cards and chart surfaces. */
+div[data-testid="stMetric"]{position:relative;border:1px solid #e4eaf4!important;border-radius:16px!important;background:linear-gradient(145deg,#fff,#f9fbff)!important;padding:17px 18px!important;box-shadow:0 10px 22px rgba(25,46,87,.055),0 2px 5px rgba(25,46,87,.025),inset 0 1px 0 #fff!important;transition:transform .18s ease,box-shadow .18s ease!important;}
+div[data-testid="stMetric"]:hover{transform:translateY(-3px)!important;box-shadow:0 17px 28px rgba(25,46,87,.09)!important;}
+div[data-testid="stMetricValue"]{font-size:1.55rem!important;letter-spacing:-.045em!important;}
+div[data-testid="stPlotlyChart"],div[data-testid="stDataFrame"],div[data-testid="stTable"],div[data-testid="stExpander"]{border:1px solid #e3eaf5!important;border-radius:16px!important;box-shadow:0 9px 22px rgba(25,46,87,.045),inset 0 1px 0 #fff!important;}
+div[data-testid="stExpander"] summary{padding:9px 12px!important;}
+.stButton>button,.stDownloadButton>button,[data-testid="stLinkButton"] a{border-radius:11px!important;min-height:2.65rem!important;background:linear-gradient(135deg,#315fd0,#2449b4)!important;box-shadow:0 7px 14px rgba(49,95,208,.18)!important;transition:all .18s ease!important;}
+.stButton>button:hover,.stDownloadButton>button:hover{transform:translateY(-2px)!important;box-shadow:0 11px 20px rgba(49,95,208,.23)!important;}
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]{border:1.5px dashed #aebfe0!important;border-radius:15px!important;background:linear-gradient(145deg,#fff,#f6f9ff)!important;box-shadow:inset 0 1px 0 #fff!important;}
+[data-testid="stPopover"] button{border-radius:999px!important;}
+@media(max-width:900px){.block-container{padding:.75rem .65rem 1.5rem!important;}div[data-testid="stTabs"]{padding:7px!important;border-radius:15px!important;}div[data-baseweb="tab-list"]{overflow-x:auto!important;}button[data-baseweb="tab"]{padding:8px 10px!important;} .cf-workspace-context{padding:18px!important;}}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -2303,22 +2336,28 @@ st.markdown(
     """<div class="cf-workspace-context"><div><span class="cf-context-kicker">CASHFLOW AI / EXECUTIVE WORKSPACE</span><strong>Finance Control Centre</strong><span class="cf-context-sub">A clear view of cash, collections and upcoming commitments</span></div><span class="cf-context-chip">●&nbsp; FINANCIAL CONTROL</span></div>""",
     unsafe_allow_html=True,
 )
-# Workspace controls are intentionally on the page, never in a Streamlit sidebar.
-ctrl_a, ctrl_b, ctrl_c = st.columns([1.15, 1.15, 1.0])
-with ctrl_a:
-    st.session_state["dark_mode"] = st.toggle("Dark theme", value=st.session_state.get("dark_mode", False), key="theme_toggle")
-with ctrl_b:
-    st.caption("Display theme: " + ("Dark" if st.session_state["dark_mode"] else "Light"))
-with ctrl_c:
-    with st.popover("Workspace settings", use_container_width=True):
+# Workspace is deliberately OPEN on the page inside a raised, glass-like panel.
+with st.container(border=True):
+    st.markdown('<div class="cf-panel-kicker">WORKSPACE CONFIGURATION</div>', unsafe_allow_html=True)
+    ctrl_a, ctrl_b, ctrl_c, ctrl_d = st.columns([1.15, 1.0, 1.15, 1.0])
+    with ctrl_a:
         st.text_input("Business name", key="biz_name")
+    with ctrl_b:
         st.text_input("Currency", key="currency")
+    with ctrl_c:
         st.number_input("Opening cash balance", key="opening_cash", step=100000.0, format="%.0f")
+    with ctrl_d:
         st.number_input("Minimum cash threshold", key="min_cash", min_value=0.0, step=100000.0, format="%.0f")
-        st.date_input("As-of date (opening cash is the balance on this date)", key="asof")
+    set_a, set_b, set_c, set_d = st.columns([1.15, 1.0, 1.0, 1.0])
+    with set_a:
+        st.date_input("As-of date", key="asof", help="Opening cash is the balance on this date.")
+    with set_b:
+        st.session_state["dark_mode"] = st.toggle("Dark theme", value=st.session_state.get("dark_mode", False), key="theme_toggle")
+    with set_c:
         st.button("Load demo data", on_click=load_sample, use_container_width=True)
+    with set_d:
         st.button("Clear demo data", on_click=clear_sample, use_container_width=True)
-        st.caption("Single-user MVP. " + DISCLAIMER)
+    st.caption("Single-user MVP. " + DISCLAIMER)
 
 # Apply the selected theme to the complete application shell and Plotly template.
 if not st.session_state["dark_mode"]:
@@ -2338,6 +2377,10 @@ if st.session_state["dark_mode"]:
     div[data-testid="stMetric"],div[data-testid="stExpander"],div[data-testid="stPlotlyChart"],div[data-testid="stDataFrame"],div[data-testid="stTable"]{background:#111c2e!important;border-color:#26344d!important;}
     div[data-testid="stMetricValue"],div[data-testid="stMetricLabel"] p{color:#e7edf7!important;}
     .cf-brandbar,.cf-workspace-context,.hero,.callout,.roman-summary{background:#111c2e!important;color:#e7edf7!important;border-color:#26344d!important;}
+    div[data-testid="stVerticalBlockBorderWrapper"],div[data-testid="stTabs"]{background:linear-gradient(145deg,#111c2e,#0e192a)!important;border-color:#26344d!important;box-shadow:0 20px 42px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.04)!important;}
+    div[data-baseweb="tab-list"]{background:#17243a!important;border-color:#26344d!important;}
+    button[data-baseweb="tab"][aria-selected="true"]{background:#223451!important;border-color:#314969!important;}
+    .cf-panel-kicker{color:#83a7ff!important;}
     .cf-workspace-context strong,.cf-context-sub,.c-title,.c-body{color:#e7edf7!important;}
     div[data-baseweb="tab-list"]{background:#17243a!important;border-color:#26344d!important;}
     button[data-baseweb="tab"][aria-selected="true"]{background:#243654!important;}
@@ -2350,16 +2393,12 @@ if st.session_state["synthetic"]:
     st.warning("SYNTHETIC DATA: everything shown comes from a fictional demo distributor. "
                "It is NOT real and says nothing about real-world performance.")
 
-def confirm_upload():
-    st.session_state["confirmed"] = True
-
 holder = st.container()
 
 # ---------------------------------------------------------------- DATA (always visible above the horizontal report navigation)
 data, msgs = {}, []
 with holder:
-    if not st.session_state["confirmed"]:
-        st.markdown("**1. Upload the five files**  ›  **2. Press OK**  ›  **3. Your dashboard opens automatically**")
+    st.markdown("**Upload your financial files below. Your workspace opens automatically as soon as valid data is available.**")
     st.subheader("Upload your data")
     mode = st.radio("Data source", ["Five separate files", "One combined file (auto-normalize)", "ERP export (Tally, QuickBooks, Odoo)"], horizontal=True,
                     key="load_mode", label_visibility="collapsed")
@@ -2438,24 +2477,34 @@ with holder:
             st.download_button("Download the 5 normalized files (ZIP)", tables_zip(tables), file_name="normalized_tables.zip",
                                mime="application/zip", key="dl_norm")
     msgs += cross_checks(data)
-    for level, text in msgs:
-        {"error": st.error, "warning": st.warning, "success": st.success, "info": st.info}[level](text)
+    # Routine import/cleanup messages live behind one compact control.
+    # Errors stay visible so a failed upload is never hidden from the user.
+    critical_msgs = [(lv, tx) for lv, tx in msgs if lv == "error"]
+    routine_msgs = [(lv, tx) for lv, tx in msgs if lv != "error"]
+    for level, message in critical_msgs:
+        st.error(message)
+    if routine_msgs:
+        with st.popover(f"Processing details · {len(routine_msgs)} updates", use_container_width=False):
+            st.markdown("**Import and data-quality report**")
+            for level, message in routine_msgs:
+                if level == "warning":
+                    st.warning(message)
+                elif level == "success":
+                    st.success(message)
+                else:
+                    st.info(message)
     if not data and st.session_state["sample"] is not None:
         data = dict(st.session_state["sample"])
     for k in SCHEMAS:
         data.setdefault(k, legacy_empty(k))
     ready = len(data["sales"]) > 0 and len(data["bills"]) > 0
-    if not st.session_state["confirmed"]:
-        st.button("OK - Build my dashboard", on_click=confirm_upload, disabled=not ready)
-        if not ready:
-            st.caption("The OK button turns on when valid sales invoices and supplier bills are loaded.")
+    if not ready:
+        st.caption("The Finance Control Centre will populate automatically when valid sales invoices and supplier bills are loaded.")
 
 # Horizontal top navigation, rendered only after the upload workspace.
 tab_dash, tab_rec, tab_pay, tab_fc, tab_act, tab_mac, tab_summary, tab_rep = st.tabs(
     ["Dashboard", "Receivables", "Payables", "13-Week Forecast", "Action Plan", "Macro & News", "Roman Urdu Insights", "Reports & Export"])
 
-if not st.session_state["confirmed"]:
-    st.stop()
 if not ready:
     for t in (tab_dash, tab_rec, tab_pay, tab_fc, tab_act, tab_mac, tab_summary, tab_rep):
         with t:

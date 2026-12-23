@@ -140,7 +140,11 @@ def doc_status(docs, pays, asof):
     """
     d = docs[docs["doc_date"] <= asof].copy()
     p = pays[(pays["payment_date"] <= asof) & pays["doc_id"].isin(d["doc_id"])].sort_values("payment_date").copy()
-    d["paid"] = d["doc_id"].map(p.groupby("doc_id")["amount"].sum()).fillna(0.0)
+    # Excel/CSV imports can preserve monetary columns as strings. Convert both
+    # sides explicitly before any subtraction or cumulative-payment arithmetic.
+    d["amount"] = pd.to_numeric(d["amount"], errors="coerce").fillna(0.0).astype(float)
+    p["amount"] = pd.to_numeric(p["amount"], errors="coerce").fillna(0.0).astype(float)
+    d["paid"] = d["doc_id"].map(p.groupby("doc_id")["amount"].sum()).fillna(0.0).astype(float)
     raw_bal = d["amount"] - d["paid"]
     d["overpaid"] = (-raw_bal).clip(lower=0).round(2)
     d["balance"] = raw_bal.clip(lower=0).round(2)
@@ -460,7 +464,10 @@ def span_months(data, asof):
 def doc_state(docs, pays, o):
     d = docs[docs["date"] <= o].copy()
     p = pays[(pays["date"] <= o) & pays["ref"].isin(d["id"])].sort_values("date").copy()
-    d["paid"] = d["id"].map(p.groupby("ref")["amount"].sum()).fillna(0.0)
+    # Keep this calculation safe for CSV/XLSX columns imported as text.
+    d["amount"] = pd.to_numeric(d["amount"], errors="coerce").fillna(0.0).astype(float)
+    p["amount"] = pd.to_numeric(p["amount"], errors="coerce").fillna(0.0).astype(float)
+    d["paid"] = d["id"].map(p.groupby("ref")["amount"].sum()).fillna(0.0).astype(float)
     d["bal"] = (d["amount"] - d["paid"]).clip(lower=0)
     p["cum"] = p.groupby("ref")["amount"].cumsum()
     p["tot"] = p["ref"].map(d.set_index("id")["amount"])
@@ -1623,6 +1630,9 @@ def classify_type(v):
 
 def link_payments(pay, docs, log, label):
     pay = pay.copy()
+    pay["amount"] = pd.to_numeric(pay["amount"], errors="coerce").fillna(0.0).astype(float)
+    docs = docs.copy()
+    docs["amount"] = pd.to_numeric(docs["amount"], errors="coerce").fillna(0.0).astype(float)
     kf = lambda x: re.sub(r"[^A-Z0-9]", "", str(x).upper())
     dmap = {kf(i): i for i in docs["id"]}
     pay["ref"] = [dmap.get(kf(v)) if pd.notna(v) else None for v in pay["ref"]]

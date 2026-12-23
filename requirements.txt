@@ -1,8 +1,13 @@
+# CashFlow AI - application dependencies
 streamlit>=1.35.0
+numpy>=1.26.0
+pandas>=2.1.0
+plotly>=5.20.0
+requests>=2.31.0
+scikit-learn>=1.4.0
+openpyxl>=3.1.0
 reportlab>=4.0.0
-pandas
-numpy
-scikit-learn
-statsmodels
-plotly
-openpyxl
+
+# Optional forecasting enhancements (the app has fallbacks if unavailable)
+xgboost>=2.0.0
+statsmodels>=0.14.0

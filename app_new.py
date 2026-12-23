@@ -1389,24 +1389,21 @@ def fm(x, cur):
 
 
 DASH_CSS = """
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:'Inter',Segoe UI,system-ui,sans-serif;background:#f4f6f7;color:#0b1f22;font-size:11.5px;padding:2px}
-h1,h3,.v{font-family:'Inter',Segoe UI,system-ui,sans-serif;letter-spacing:-0.015em}
-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;background:#082326;color:#ffffff;padding:7px 12px;border-radius:6px;border-bottom:2px solid #0f766e}
-h1{font-size:14.5px;font-weight:700}header small{color:#cce2df;font-size:10.5px}
-button{font:600 11px 'Inter',sans-serif;border:1px solid #4c827d;background:transparent;color:#ffffff;padding:4px 11px;border-radius:4px;cursor:pointer}
-button.on{background:#0f766e;border-color:#26a69a;color:#ffffff}
-.kpis{display:grid;grid-template-columns:repeat(6,1fr);background:#ffffff;margin:5px 0;border-radius:6px;border:1px solid #cfd9db}
-.kpi{padding:6px 10px;border-right:1px solid #dde5e7}.kpi:last-child{border-right:0}
-.kpi b{display:block;font-weight:600;color:#2c464a;font-size:10px;text-transform:uppercase;letter-spacing:0.03em}
-.kpi .v{font-size:15px;font-weight:700;color:#0b1f22;margin:1px 0}.kpi small{color:#3c575b;font-size:10px}.bad .v{color:#b42318}
-.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:5px}
-section{background:#ffffff;border-radius:6px;padding:6px 8px 2px;min-width:0;border:1px solid #cfd9db}
-h3{font-size:11px;font-weight:700;color:#082326;padding:0 2px 2px;border-bottom:1px solid #edf2f3;margin-bottom:2px}
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+*{box-sizing:border-box}body{font-family:Inter,Segoe UI,system-ui,sans-serif;background:#f3f6fb;color:#18243b;font-size:12px;padding:5px;margin:0}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;background:linear-gradient(110deg,#101d37,#1d3156);color:#fff;padding:15px 18px;border-radius:14px;border:1px solid #263b61;box-shadow:0 5px 18px rgba(17,31,58,.13)}
+h1{font-size:18px;font-weight:800;letter-spacing:-.035em}header small{display:block;color:#b9c7df;font-size:11px;margin-top:4px}
+header button{font:700 11px Inter,sans-serif;border:1px solid #536a91;background:#263b61;color:#eaf0fb;padding:8px 13px;border-radius:8px;cursor:pointer;margin-left:4px}header button.on{background:#4c72d8;border-color:#7391ec;color:#fff}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px;margin:11px 0;background:transparent}
+.kpi{background:#fff;padding:13px 14px;border:1px solid #e2e8f2;border-radius:12px;box-shadow:0 3px 12px rgba(20,36,66,.045);min-width:0}
+.kpi b{display:block;font-weight:800;color:#74819a;font-size:9px;text-transform:uppercase;letter-spacing:.09em}.kpi .v{font-size:19px;font-weight:800;color:#18243b;margin:7px 0 3px;letter-spacing:-.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.kpi small{color:#8490a5;font-size:10px}.kpi.bad{border-top:3px solid #d65b66}.kpi:not(.bad){border-top:3px solid #4c72d8}.bad .v{color:#b83b4c}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px}
+section{background:#fff;border-radius:13px;padding:12px 13px 7px;min-width:0;border:1px solid #e2e8f2;box-shadow:0 3px 13px rgba(20,36,66,.04)}
+h3{font-size:12px;font-weight:800;color:#263550;padding:1px 1px 9px;border-bottom:1px solid #edf0f6;margin:0 0 5px;letter-spacing:-.01em}
 .s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}.s8{grid-column:span 8}.s12{grid-column:span 12}
-ul{list-style:none;padding:2px 2px 4px}li{padding:3px 0;border-bottom:1px solid #e6edef;font-size:11px;color:#0b1f22}
-@media(max-width:900px){section{grid-column:span 12}.kpis{grid-template-columns:repeat(2,1fr)}}
+ul{list-style:none;padding:3px 2px 5px;margin:0}li{padding:8px 1px;border-bottom:1px solid #edf0f6;font-size:11px;color:#46546d}li:last-child{border-bottom:0}
+@media(max-width:1100px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.s3,.s4{grid-column:span 6}}
+@media(max-width:700px){body{padding:2px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.s3,.s4,.s6,.s8,.s12{grid-column:span 12}header{padding:12px}}
 """
 
 
@@ -1452,8 +1449,26 @@ def dash_html(c):
         return spec(f, 235, barmode="stack")
 
     ag, t = c["ageing"], ml["tbl"]
+    donut = go.Figure(go.Pie(labels=ag["Days overdue"].astype(str).tolist(), values=ag["Outstanding"].astype(float).tolist(),
+                             hole=.66, sort=False, textinfo="label+percent", marker=dict(colors=["#4c72d8", "#6f8fe5", "#e2b24f", "#e17a63", "#bd4658"],
+                             line=dict(color="#ffffff", width=3)), hovertemplate="%{label}<br>Outstanding: %{value:,.0f}<br>%{percent}<extra></extra>"))
+    donut.update_layout(annotations=[dict(text="AR<br>AGEING", x=.5, y=.5, showarrow=False, font=dict(size=12, color=INK, family="Inter"))])
+    timeline = go.Figure()
+    oi, ob = m["open_inv"].copy(), m["open_bills"].copy()
+    if len(oi):
+        timeline.add_scatter(x=oi["due_date"], y=["Customer: " + str(x)[:24] for x in oi["party"]], mode="markers", name="Receivables",
+                             marker=dict(size=np.clip(np.sqrt(oi["balance"].astype(float).clip(lower=0)) / 18, 7, 22), color="#4c72d8", opacity=.82),
+                             customdata=np.column_stack([oi["balance"].astype(float), oi["days_overdue"].astype(float)]),
+                             hovertemplate="%{y}<br>Due: %{x|%d %b %Y}<br>Balance: %{customdata[0]:,.0f}<br>Days overdue: %{customdata[1]:.0f}<extra></extra>")
+    if len(ob):
+        timeline.add_scatter(x=ob["due_date"], y=["Supplier: " + str(x)[:24] for x in ob["party"]], mode="markers", name="Payables",
+                             marker=dict(size=np.clip(np.sqrt(ob["balance"].astype(float).clip(lower=0)) / 18, 7, 22), color="#e17a63", opacity=.82),
+                             customdata=np.column_stack([ob["balance"].astype(float), ob["days_overdue"].astype(float)]),
+                             hovertemplate="%{y}<br>Due: %{x|%d %b %Y}<br>Balance: %{customdata[0]:,.0f}<br>Days overdue: %{customdata[1]:.0f}<extra></extra>")
+    timeline.update_layout(xaxis_title="Due date", yaxis_title="Open document", showlegend=True, legend=dict(orientation="h", y=1.12))
     still = {"ageing": spec(go.Figure(go.Bar(x=ag["Days overdue"].astype(str).tolist(), y=ag["Outstanding"].tolist(),
-                                             marker_color=[TEAL, GOLD, GOLD, CORAL, CORAL])), 235),
+                                             marker_color=["#4c72d8", "#6f8fe5", "#e2b24f", "#e17a63", "#bd4658"])), 235),
+             "age_donut": spec(donut, 255), "timeline": spec(timeline, 300),
              "ret": parties(m["ret_bal"], "Retailer"), "sup": parties(m["sup_bal"], "Supplier")}
     if len(t):
         still["acc"] = spec(go.Figure(go.Bar(y=list(t["Model"]), x=t["Accuracy %"].tolist(), orientation="h", marker_color=TEAL,
@@ -1478,9 +1493,11 @@ def dash_html(c):
     news = [f"{esc(n['Headline'][:95])} ({n['Signal']})" for n in mc["news"][:4]] or ["News feeds are not reachable right now."]
     li = lambda rows: "<ul>" + "".join(f"<li>{v}</li>" for v in rows) + "</ul>"
     box = lambda i, title, span: f'<section class="s{span}"><h3>{title}</h3><div id="{i}"></div></section>'
-    grid = (box("cash", "Where your cash is heading", 8) + box("bridge", "How you get there", 4)
-            + box("flow", "Money in and out", 8) + box("risk", "Chance of falling below minimum", 4)
-            + box("ageing", "How late customers are", 3) + box("ret", "Who owes you", 3) + box("sup", "Whom you owe", 3)
+    grid = (box("cash", "Cash position and forecast range", 8) + box("bridge", "Cash movement bridge", 4)
+            + box("flow", "Inflow, outflow and net movement", 8) + box("risk", "Shortage probability", 4)
+            + box("ageing", "Receivables ageing profile", 4) + box("age_donut", "Ageing mix: share of outstanding", 4)
+            + box("ret", "Customer exposure by ageing", 4) + box("sup", "Supplier payment exposure", 4)
+            + box("timeline", "Receivable and payable due-date timeline", 8)
             + (box("acc", "Forecast accuracy by horizon (%)", 3) if len(t) else '<section class="s3"><h3>Forecast accuracy</h3><ul><li>Needs about 14 weeks of history.</li></ul></section>')
             + f'<section class="s6"><h3>What to do next</h3>{li(todo or ["No overdue retailers or open bills."])}</section>'
             + f'<section class="s6"><h3>Economy and news (stress {c["stress"] * 100:.0f}%)</h3>{li(news)}</section>')
@@ -2178,6 +2195,56 @@ div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] 
   button[data-baseweb="tab"] { padding:8px 10px !important; }
 }
 
+
+/* CASHFLOW FINANCIAL SERVICES DESIGN SYSTEM - global shell */
+:root { --cf-navy:#101d37; --cf-blue:#315fd0; --cf-canvas:#f3f6fb; --cf-border:#e2e8f2; --cf-text:#1c2942; --cf-muted:#75829a; }
+html, body, [class*="css"] { font-family:Inter,Segoe UI,system-ui,sans-serif !important; }
+.stApp { background:var(--cf-canvas) !important; color:var(--cf-text) !important; }
+.block-container { max-width:1600px !important; padding:1.15rem 1.5rem 2.5rem !important; }
+header[data-testid="stHeader"] { background:transparent !important; }
+#MainMenu, footer { visibility:hidden !important; }
+section[data-testid="stSidebar"] { background:linear-gradient(180deg,#101d37 0%,#172949 100%) !important; border-right:1px solid #24385b !important; min-width:260px !important; }
+section[data-testid="stSidebar"] > div { padding:1.1rem .9rem !important; }
+section[data-testid="stSidebar"] :is(h1,h2,h3,p,label,span,small,div) { color:#e8eef9 !important; }
+section[data-testid="stSidebar"] input, section[data-testid="stSidebar"] [data-baseweb="select"] > div { background:#fff !important; color:#1c2942 !important; border-radius:9px !important; }
+section[data-testid="stSidebar"] hr { border-color:#314568 !important; }
+.cf-brandbar { background:#fff !important; border:1px solid var(--cf-border) !important; border-left:4px solid var(--cf-blue) !important; border-radius:14px !important; padding:12px 16px !important; box-shadow:0 3px 12px rgba(20,36,66,.04) !important; }
+.cf-wordmark { color:#152746 !important; }
+.cf-tagline { color:#75829a !important; }
+.cf-badge { background:#edf2ff !important; color:#315fd0 !important; border-color:#dbe5ff !important; border-radius:999px !important; }
+.cf-workspace-context { background:#fff !important; border:1px solid var(--cf-border) !important; border-radius:13px !important; padding:14px 17px !important; margin:12px 0 15px !important; box-shadow:0 3px 12px rgba(20,36,66,.035) !important; }
+.cf-context-kicker { color:#8793a8 !important; }
+.cf-workspace-context strong { color:#1c2942 !important; }
+.cf-context-sub { color:#75829a !important; }
+.cf-context-chip { background:#edf2ff !important; border-color:#dbe5ff !important; color:#315fd0 !important; }
+.stApp h1,.stApp h2,.stApp h3 { color:#1c2942 !important; letter-spacing:-.025em !important; }
+.stApp h1 { font-size:1.65rem !important; font-weight:800 !important; }
+.stApp h2 { font-size:1.25rem !important; font-weight:800 !important; }
+.stApp h3 { font-size:1.02rem !important; font-weight:750 !important; }
+.stApp p,.stApp li,.stApp label,.stCaption { color:#53627b !important; }
+/* Navigation tabs become a Power BI-like report ribbon. */
+div[data-baseweb="tab-list"] { display:flex !important; gap:5px !important; padding:6px !important; margin:12px 0 16px !important; background:#e9eef7 !important; border:1px solid #dfe6f1 !important; border-radius:12px !important; overflow-x:auto !important; }
+button[data-baseweb="tab"] { border-radius:8px !important; padding:9px 14px !important; background:transparent !important; border:1px solid transparent !important; }
+button[data-baseweb="tab"] p { color:#66748c !important; font-size:.82rem !important; font-weight:750 !important; white-space:nowrap !important; }
+button[data-baseweb="tab"][aria-selected="true"] { background:#fff !important; border-color:#dce4f1 !important; box-shadow:0 2px 7px rgba(20,36,66,.07) !important; }
+button[data-baseweb="tab"][aria-selected="true"] p { color:#315fd0 !important; }
+div[data-baseweb="tab-highlight"] { background:#315fd0 !important; height:0 !important; }
+/* KPI, chart and table surfaces across all report pages. */
+div[data-testid="stMetric"] { background:#fff !important; border:1px solid var(--cf-border) !important; border-top:3px solid #315fd0 !important; border-radius:12px !important; padding:13px 15px !important; box-shadow:0 3px 12px rgba(20,36,66,.04) !important; }
+div[data-testid="stMetricLabel"] p { color:#75829a !important; font-size:.69rem !important; font-weight:800 !important; letter-spacing:.07em !important; }
+div[data-testid="stMetricValue"] { color:#1c2942 !important; font-size:1.35rem !important; font-weight:800 !important; }
+div[data-testid="stPlotlyChart"], div[data-testid="stDataFrame"], div[data-testid="stTable"], div[data-testid="stExpander"] { background:#fff !important; border:1px solid var(--cf-border) !important; border-radius:12px !important; box-shadow:0 3px 12px rgba(20,36,66,.035) !important; overflow:hidden !important; }
+div[data-testid="stExpander"] summary { color:#263550 !important; font-weight:750 !important; }
+div[data-testid="stAlert"] { border-radius:11px !important; border:1px solid var(--cf-border) !important; }
+.stButton>button,.stDownloadButton>button,[data-testid="stLinkButton"] a { background:#315fd0 !important; color:#fff !important; border:1px solid #315fd0 !important; border-radius:9px !important; min-height:2.45rem !important; padding:.48rem .95rem !important; font-weight:750 !important; box-shadow:0 2px 6px rgba(49,95,208,.15) !important; }
+.stButton>button:hover,.stDownloadButton>button:hover { background:#244cae !important; border-color:#244cae !important; }
+[data-baseweb="input"] input,[data-baseweb="select"]>div,[data-testid="stDateInput"] input,.stTextArea textarea { border-radius:9px !important; border-color:#dce3ef !important; }
+div[data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] { border:1.5px dashed #b7c5df !important; border-radius:12px !important; background:#fbfcff !important; }
+.roman-summary { background:linear-gradient(115deg,#fff,#f7f9ff) !important; border:1px solid #dfe7f5 !important; border-left:4px solid #315fd0 !important; border-radius:13px !important; padding:16px 19px !important; color:#34435c !important; line-height:1.85 !important; box-shadow:0 3px 12px rgba(20,36,66,.035) !important; }
+.tbl-wrap { border:1px solid var(--cf-border) !important; border-radius:12px !important; overflow:auto !important; }
+.tbl-wrap th { background:#edf2fa !important; color:#34435c !important; }
+@media(max-width:900px){ .block-container{padding:.8rem .7rem 1.5rem !important;} section[data-testid="stSidebar"]{min-width:220px !important;} div[data-baseweb="tab-list"]{gap:2px !important;} button[data-baseweb="tab"]{padding:7px 9px !important;} }
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -2383,7 +2450,7 @@ with tab_dash:
                 a.plotly_chart(vis[k1], use_container_width=True, key="d_" + k1)
                 b.plotly_chart(vis[k2], use_container_width=True, key="d_" + k2)
     else:
-        components.html(dash_html(ctx), height=1180, scrolling=True)
+        components.html(dash_html(ctx), height=1580, scrolling=True)
 
 # ---------------------------------------------------------------- RECEIVABLES
 with tab_rec:
